@@ -21,6 +21,12 @@ def upgrade() -> None:
     op.add_column('users', sa.Column('share_by_default', sa.Boolean(), nullable=False, server_default=sa.false()))
     op.add_column('instances', sa.Column('shared', sa.Boolean(), nullable=False, server_default=sa.false()))
     op.add_column('instances', sa.Column('shared_note', sa.String(length=140), nullable=True))
+    # Sites created by the platform automation account are community things — list them by default (existing + future)
+    op.execute("UPDATE users SET share_by_default = TRUE WHERE email = '420bot@example.com'")
+    op.execute(
+        "UPDATE instances SET shared = TRUE"
+        " WHERE user_id IN (SELECT id FROM users WHERE email = '420bot@example.com')"
+    )
 
 
 def downgrade() -> None:

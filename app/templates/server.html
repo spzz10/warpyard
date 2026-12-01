@@ -1,568 +1,674 @@
 {% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
 {% set nav = 'servers' %}
+{% set breadcrumbs = [("Servers", "/"), (b.label, None)] %}
 {% block title %}{{ b.label }} — Warpyard{% endblock %}
+
+{#- ---- page helpers ----
+    when(dt): absolute "YYYY-MM-DD HH:MM UTC" (detail panels). ago(dt): relative text for tables.
+    reltime(dt): a <time> with the relative text and the absolute value in its title.
+    switch_on(): the switch primitive with value="on", which the toggle routes read (the ui.switch
+    macro submits "1"). confirm_box(): a confirm dialog whose form carries hidden fields (the
+    ui.confirm_dialog macro has none); the CSRF input sits right after the form tag. -#}
+{% macro when(dt) -%}
+{%- if dt %}{{ (dt if dt.tzinfo else dt.replace(tzinfo=now().tzinfo)).strftime('%Y-%m-%d %H:%M UTC') }}{% endif -%}
+{%- endmacro %}
+{% macro ago(dt) -%}
+{%- if dt -%}
+{%- set s = (now() - (dt if dt.tzinfo else dt.replace(tzinfo=now().tzinfo))).total_seconds()|int -%}
+{%- if s < 60 %}just now
+{%- elif s < 3600 %}{% set n = s // 60 %}{{ n }} minute{{ '' if n == 1 else 's' }} ago
+{%- elif s < 86400 %}{% set n = s // 3600 %}{{ n }} hour{{ '' if n == 1 else 's' }} ago
+{%- elif s < 2592000 %}{% set n = s // 86400 %}{{ n }} day{{ '' if n == 1 else 's' }} ago
+{%- else %}{% set n = s // 2592000 %}{{ n }} month{{ '' if n == 1 else 's' }} ago{% endif -%}
+{%- endif -%}
+{%- endmacro %}
+{% macro reltime(dt) -%}
+<time datetime="{{ dt.isoformat() }}" title="{{ when(dt) }}">{{ ago(dt) }}</time>
+{%- endmacro %}
+{% macro switch_on(name, label, checked=False, id=None, help=None, disabled=False, extra="") -%}
+{%- set fid = id or ("wy-" ~ name) -%}
+<label class="wy-switch" for="{{ fid }}"><input class="wy-switch__input" type="checkbox" role="switch" id="{{ fid }}" name="{{ name }}"{% if checked %} checked{% endif %} value="on"{% if disabled %} disabled{% endif %}{% if help %} aria-describedby="{{ fid }}-help"{% endif %}{% if extra %} {{ extra|safe }}{% endif %}><span class="wy-switch__track" aria-hidden="true"><span class="wy-switch__knob"></span></span><span class="wy-switch__label">{{ label }}</span></label>
+{%- if help %}<p class="wy-help" id="{{ fid }}-help">{{ help }}</p>{% endif -%}
+{%- endmacro %}
+{% macro confirm_box(id, title, action, confirm_label, danger=True, hidden=[], form_extra="") -%}
+<dialog class="wy-dialog wy-dialog--confirm" id="{{ id }}" aria-labelledby="{{ id }}-title">
+<form method="post" action="{{ action }}"{% if form_extra %} {{ form_extra|safe }}{% endif %}><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{%- for h in hidden %}<input type="hidden" name="{{ h[0] }}" value="{{ h[1] }}">{% endfor %}
+<div class="wy-dialog__header"><h2 class="wy-dialog__title" id="{{ id }}-title">{{ title }}</h2>{{ ui.icon_button("x", "Close", extra="data-wy-close") }}</div>
+<div class="wy-dialog__body">{{ caller() }}</div>
+<div class="wy-dialog__footer">{{ ui.button("Cancel", extra="data-wy-close") }}{{ ui.button(confirm_label, "danger-primary" if danger else "primary", type="submit") }}</div>
+</form>
+</dialog>
+{%- endmacro %}
+
 {% block content %}
-<div style="max-width:760px; margin:0 auto">
-  <a href="/" class="mono" style="font-size:.78rem; color:var(--muted)">← Servers</a>
-  <div class="pagehead" style="margin-top:.7rem">
-    <div>
-      <div style="display:flex; align-items:center; gap:.7rem; flex-wrap:wrap">
-        <h1 style="margin:0">{{ b.label }}</h1>
-        <span id="status-chip" class="chip {{ b.tone }}"><span class="dot"></span>{{ b.status_label }}</span>
-        {% with oob = false %}{% include "_players_chip.html" %}{% endwith %}
-      </div>
-      <div class="sub mono" style="font-size:.85rem">Server #{{ b.id }} · {{ b.plan }} · {{ b.image }}</div>
-    </div>
+{%- set type_label = {"server": "Server", "container": "Container", "app": "App", "game": "Game server"}.get(b.type, "Server") %}
+{%- set tr = b.transfer %}
+{%- set ev_tone = {"succeeded": "success", "failed": "danger", "started": "info", "flagged": "warning"} %}
+<div class="wy-server">
+
+<header class="wy-page-header">
+  <div class="wy-page-header__text">
+    {%- set kind_icon = {"server": "server", "container": "container", "app": "box", "game": "gamepad-2"}.get(b.type, "server") %}
+    <h1 class="wy-page-header__title"><span class="wy-kind wy-kind--lg wy-kind--{{ b.type }}" title="{{ type_label }}">{{ ui.icon(kind_icon, 20) }}</span>{{ b.label }} <span id="status-chip">{{ ui.status_badge(b.status, b.status_label) }}</span>{% if b.protected %} {{ ui.badge("Locked", "neutral", icon="lock") }}{% endif %}{% with oob = false %}{% include "_players_chip.html" %}{% endwith %}</h1>
+    <p class="wy-page-header__desc">{{ type_label }} · {{ b.plan_name }} · {{ b.image_name }}{% if b.created_at %} · created <time datetime="{{ b.created_at.isoformat() }}" title="{{ when(b.created_at) }}">{{ b.created_at.strftime('%Y-%m-%d') }}</time>{% endif %}</p>
+    {%- if b.tags and platform_setting("feature_notes_tags") %}
+    <p class="wy-page-header__desc wy-srv-tags" id="server-tag-line"><span class="wy-visually-hidden">Tags: </span>{% for t in b.tags %}<span class="wy-tag">{{ t }}</span>{% endfor %}</p>
+    {%- endif %}
+    <p class="wy-page-header__desc" id="transfer-line" title="Inbound + outbound, this calendar month (UTC); resets on the 1st">Transfer this month: {{ tr.used_gb }}{% if tr.allowance_gb %} of {{ tr.allowance_gb }}{% endif %} GB (in + out){% if tr.throttled %} {{ ui.badge("Network rate reduced until the 1st", "warning") }}{% elif tr.pct is not none and tr.pct >= 80 %} {{ ui.badge(tr.pct ~ "% of the allowance", "warning") }}{% endif %}</p>
   </div>
-
-  <!-- power controls (live-updating via poll) -->
-  {% with full_page = true %}{% include "_server_controls.html" %}{% endwith %}
-
-  <!-- the one thing you came for: the server's address -->
-  <div class="hero">
-    <div class="hero-k">{{ 'Connect address' if b.connect else 'Public address' }}</div>
-    {% if b.connect %}
-    <code class="copy hero-v" data-copy="{{ b.connect.endpoints[0].endpoint }}" title="Click to copy">{{ b.connect.endpoints[0].endpoint }}</code>
-    {% if b.connect.install_secs_left and b.connect.install_secs_left > 0 %}
-    <p class="note install-note" data-secs="{{ b.connect.install_secs_left }}"
-       style="color:var(--amber); display:flex; align-items:center; gap:.4rem; margin:.6rem 0 0">
-      <span class="dot" style="background:var(--amber); flex:none"></span>
-      <span>Installing the game — ready in about <span class="install-min">{{ (b.connect.install_secs_left // 60) + 1 }}</span> min.</span>
-    </p>
-    {% elif not b.running %}
-    <p class="note" style="margin:.6rem 0 0">The server is {{ b.status_label|lower }} — the address works once it's running.</p>
-    {% else %}
-    <p class="note" style="margin:.6rem 0 0">Paste this into the game — details under <b style="color:var(--muted)">Access</b>.</p>
-    {% endif %}
-    {% elif access.web_url %}
-    <a class="hero-v" href="{{ access.web_url }}" target="_blank" rel="noopener">{{ b.hostname }} ↗</a>
-    {% if b.app_install_secs and b.app_install_secs > 0 %}
-    <p class="note install-note" data-secs="{{ b.app_install_secs }}"
-       style="color:var(--amber); display:flex; align-items:center; gap:.4rem; margin:.6rem 0 0">
-      <span class="dot" style="background:var(--amber); flex:none"></span>
-      <span>Setting up the app — ready in about <span class="install-min">{{ (b.app_install_secs // 60) + 1 }}</span> min. The address shows a welcome page until then.</span>
-    </p>
-    {% else %}
-    <p class="note" style="margin:.6rem 0 0">Serves whatever your server runs on port 80 — HTTPS is automatic.</p>
-    {% endif %}
-    {% else %}
-    <span class="hero-v" style="color:var(--dim)">{{ b.hostname }}</span>
-    <p class="note" style="margin:.6rem 0 0">Live once the server is running.</p>
-    {% endif %}
+  <div class="wy-page-header__actions">
+    {% with full_page = true %}{% include "_server_controls.html" %}{% endwith %}
+    {% call ui.menu(label="More actions") %}
+    {{ ui.menu_item("Resize", href="/servers/" ~ b.id ~ "/resize", icon="sliders-horizontal") }}
+    {{ ui.menu_item("Rebuild", icon="refresh-cw", extra='data-wy-open="wy-rebuild" aria-haspopup="dialog"' ~ (' disabled' if (b.busy or b.protected) else '') ~ (' title="Delete protection is on"' if b.protected else '')) }}
+    {{ ui.menu_sep() }}
+    {{ ui.menu_item("Delete", icon="trash-2", danger=True, extra='data-wy-open="wy-delete" aria-haspopup="dialog"' ~ (' disabled title="Delete protection is on"' if b.protected else '')) }}
+    {% endcall %}
   </div>
+</header>
 
-  <!-- everything else, one topic at a time -->
-  <nav class="tabs" role="tablist" aria-label="Server sections">
-    <button role="tab" id="tab-access" data-tab="access" aria-selected="true" aria-controls="pane-access">Access</button>
-    <button role="tab" id="tab-metrics" data-tab="metrics" aria-selected="false" aria-controls="pane-metrics">Metrics</button>
-    <button role="tab" id="tab-monitoring" data-tab="monitoring" aria-selected="false" aria-controls="pane-monitoring">Monitoring{% if b.monitor_id %} <span class="ct" style="background:var(--green-soft); color:var(--green)">on</span>{% endif %}</button>
-    <button role="tab" id="tab-domains" data-tab="domains" aria-selected="false" aria-controls="pane-domains">Domains{% if b.domains %} <span class="ct">{{ b.domains|length }}</span>{% endif %}</button>
-    {% if not b.connect %}
-    <button role="tab" id="tab-addons" data-tab="addons" aria-selected="false" aria-controls="pane-addons">Add&#8209;ons</button>
-    {% endif %}
-    <button role="tab" id="tab-snapshots" data-tab="snapshots" aria-selected="false" aria-controls="pane-snapshots">Snapshots{% if snapshots %} <span class="ct">{{ snapshots|length }}</span>{% endif %}</button>
-    <button role="tab" id="tab-backups" data-tab="backups" aria-selected="false" aria-controls="pane-backups">Backups{% if backups %} <span class="ct">{{ backups|length }}</span>{% endif %}</button>
-    <button role="tab" id="tab-activity" data-tab="activity" aria-selected="false" aria-controls="pane-activity">Activity</button>
-  </nav>
+{% with oob = false %}{% include "_sleep_banner.html" %}{% endwith %}
 
-  <!-- ── Access ── -->
-  <section class="pane" id="pane-access" role="tabpanel" aria-labelledby="tab-access">
-    <div class="deflist">
-      {% if b.connect %}
-      <div class="def">
-        <div class="dt">{{ 'Play' if b.connect.game else 'Connect' }}</div>
-        <div class="dd">
-          {% for e in b.connect.endpoints %}
-          <div style="margin-bottom:.35rem">
-            <code class="copy" data-copy="{{ e.endpoint }}" title="Click to copy">{{ e.endpoint }}</code>
-            <span class="note" style="display:inline; margin-left:.4rem">{{ e.proto|upper }}{% if b.connect.endpoints|length > 1 %} · port {{ e.internal_port }}{% endif %}</span>
-          </div>
-          {% endfor %}
-          {% if b.connect.guidance %}<p class="note" style="white-space:pre-line">{{ b.connect.guidance }}</p>{% endif %}
-        </div>
-      </div>
-      {% endif %}
-      <div class="def">
-        <div class="dt">SSH</div>
-        <div class="dd">
-          {% if access.ssh_cmd %}
-          <code class="copy" data-copy="{{ access.ssh_cmd }}" title="Click to copy">{{ access.ssh_cmd }}</code>
-          <p class="note">
-            {% if access.key_names %}Signed in with your key{{ 's' if access.key_names|length > 1 }}: {{ access.key_names|join(', ') }}.
-            {% else %}<a href="/account">Add an SSH key</a> first — access is key-based.{% endif %}
-          </p>
-          {% else %}<div class="val mono" style="color:var(--dim)">available once running</div>{% endif %}
-        </div>
-      </div>
-      <div class="def">
-        <div class="dt">Console</div>
-        <div class="dd">
-          {% if b.running %}
-          <div class="val"><a href="/servers/{{ b.id }}/console" target="_blank" rel="noopener">Open console ↗</a></div>
-          <p class="note">A root shell in your browser — works even if SSH or the network is down.</p>
-          {% elif b.status == 'booting' %}
-          <div class="val mono" style="color:var(--dim)">available once it finishes booting…</div>
-          {% else %}<div class="val mono" style="color:var(--dim)">start the server to open a console</div>{% endif %}
-        </div>
-      </div>
-      {% if b.connect %}
-      <div class="def">
-        <div class="dt">Web</div>
-        <div class="dd">
-          {% if access.web_url %}
-          <div class="val"><a href="{{ access.web_url }}" target="_blank" rel="noopener" class="mono">{{ access.web_url }} ↗</a></div>
-          <p class="note">Anything the server runs on port 80 shows up here.</p>
-          {% else %}<div class="val mono" style="color:var(--dim)">—</div>{% endif %}
-        </div>
-      </div>
-      {% endif %}
-      {% if b.deploy %}
-      <div class="def">
-        <div class="dt">Deploy</div>
-        <div class="dd">
-          <p class="note" style="margin:0 0 .5rem">
-            <b style="color:var(--text)">Git-based deploy</b> — every <span class="mono">git push</span> to
-            <span class="mono">main</span> builds your repo and swaps it live at
-            {% if b.running %}<a href="https://{{ b.hostname }}" target="_blank" rel="noopener">{{ b.hostname }}</a>{% else %}<span class="mono">{{ b.hostname }}</span>{% endif %}.
-          </p>
-          <code class="copy" data-copy="{{ b.deploy.commands[0] }}
-{{ b.deploy.commands[1] }}" title="Click to copy" style="display:block; width:100%; white-space:pre-wrap">git remote add warpyard {{ b.deploy.git_remote }}
-git push warpyard main</code>
-          <p class="note">
-            With a <span class="mono">package.json</span> it runs <span class="mono">npm ci &amp;&amp; npm run build</span> and
-            publishes <span class="mono">dist/</span> (or build/out/public); otherwise your files are served as-is.
-            Authenticates with your SSH key.
-          </p>
-        </div>
-      </div>
-      {% endif %}
-      {% if b.image_guidance and not b.connect and not b.deploy %}
-      <div class="def">
-        <div class="dt">How to use</div>
-        <div class="dd"><p class="note" style="margin:0; white-space:pre-line">{{ b.image_guidance }}</p></div>
-      </div>
-      {% endif %}
-      {% if user.private_network %}
-      <div class="def">
-        <div class="dt">Private IP</div>
-        <div class="dd">
-          <div class="val mono">{{ b.ipv4 }}</div>
-          <p class="note">Reachable from your other servers only — never from the internet.</p>
-        </div>
-      </div>
-      {% endif %}
-      {# game-only by design (2026-07-13) — but an ACTIVE schedule always shows, so a
-         server can never be invisibly auto-rebooting (portrait/resident, 2026-07-14) #}
-      {% if b.connect or b.restart_enabled %}
-      <div class="def">
-        <div class="dt">Nightly restart</div>
-        <div class="dd">
-          <form method="post" action="/servers/{{ b.id }}/restart-schedule" id="restart-form"
-                style="display:flex; align-items:center; gap:.7rem; flex-wrap:wrap">
-            <label class="switch" title="Restart this server once a day">
-              <input type="checkbox" name="enabled" {{ 'checked' if b.restart_enabled }} onchange="this.form.submit()">
-              <i></i><span class="sr-only">Nightly restart</span>
-            </label>
-            <input type="time" name="at" value="{{ b.restart_at or '09:00' }}" aria-label="Restart time (UTC)"
-                   onchange="this.form.submit()">
-            <span class="note" style="margin:0" id="restart-local"></span>
-          </form>
-          {% if b.connect %}
-          <p class="note">A daily restart keeps game servers healthy. It's player-aware — if anyone's online at that
-            time, it quietly waits until the server is empty. Times are UTC.</p>
-          {% else %}
-          <p class="note">Reboots this server once a day at the chosen time. Times are UTC.
-            Turning this off hides the control (it's enabled via the API or MCP).</p>
-          {% endif %}
-        </div>
-      </div>
-      {% endif %}
-      <div class="def">
-        <div class="dt">Share board</div>
-        <div class="dd">
-          <form method="post" action="/servers/{{ b.id }}/share" style="display:flex; gap:.6rem; align-items:center; flex-wrap:wrap">
-            {% if b.shared %}
-            <span style="font-size:.9rem">Listed on the <a href="/board">board</a>{% if b.shared_note %} — &ldquo;{{ b.shared_note }}&rdquo;{% endif %}.</span>
-            <button class="btn" type="submit">Remove from board</button>
-            {% else %}
-            <input type="hidden" name="enabled" value="on">
-            <input type="text" name="note" maxlength="140" placeholder="What is it? (optional)" aria-label="Short note for the board" style="flex:1; min-width:12rem">
-            <button class="btn" type="submit">Share</button>
-            {% endif %}
-          </form>
-          <p class="note">Puts the name and address on the members-only <a href="/board">board</a> so everyone can see what you're working on. Listed only while the server is running.</p>
-        </div>
-      </div>
-      <div class="def">
-        <div class="dt">Require login</div>
-        <div class="dd">
-          <form method="post" action="/servers/{{ b.id }}/gate" style="display:flex; gap:.6rem; align-items:center; flex-wrap:wrap">
-            {% if b.gated %}
-            <span style="font-size:.9rem">On — visitors must sign in to Warpyard before this site loads.</span>
-            <input type="hidden" name="enabled" value="">
-            <button class="btn" type="submit">Turn off</button>
-            {% else %}
-            <input type="hidden" name="enabled" value="on">
-            <button class="btn" type="submit">Require Warpyard login</button>
-            {% endif %}
-          </form>
-          <p class="note">Puts your site behind the Warpyard login: the edge asks every visitor to sign in as a member before the site loads — good for private dashboards, admin panels, or a jumphost. Switches this server to edge-terminated TLS while on.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ── Metrics ── -->
-  <section class="pane" id="pane-metrics" role="tabpanel" aria-labelledby="tab-metrics" hidden>
-    <div id="metrics" data-url="/servers/{{ b.id }}/metrics.json">
-      <div class="tfrow" role="group" aria-label="Time range">
-        <button type="button" class="btn tf" data-tf="hour" aria-pressed="true">Hour</button>
-        <button type="button" class="btn tf" data-tf="day" aria-pressed="false">Day</button>
-        <button type="button" class="btn tf" data-tf="week" aria-pressed="false">Week</button>
-      </div>
-      <div class="mx-grid">
-        <div data-chart="cpu"></div>
-        <div data-chart="mem"></div>
-        <div data-chart="net" class="mx-wide"></div>
-      </div>
-      <p class="note" style="margin:.8rem 0 0">Measured at the host, averaged per point. Updates every 30 seconds.</p>
-    </div>
-  </section>
-
-  <!-- ── Monitoring & alerting ── -->
-  <section class="pane" id="pane-monitoring" role="tabpanel" aria-labelledby="tab-monitoring" hidden>
-    {% if merr %}<div class="err">{{ merr }}</div>{% endif %}
-    {% if b.monitor_id %}
-    <div style="display:flex; align-items:center; gap:.7rem; flex-wrap:wrap; margin-bottom:.8rem">
-      <span class="chip go"><span class="dot"></span>Monitored by PoppaPing</span>
-      <a class="btn" href="{{ settings.POPPAPING_BASE_URL }}/dashboard" target="_blank" rel="noopener">Open PoppaPing ↗</a>
-      <form method="post" action="/servers/{{ b.id }}/monitor/delete" style="display:inline">
-        <button class="btn" type="submit">Stop monitoring</button>
-      </form>
-    </div>
-    <p class="note" style="margin:0 0 1.1rem">PoppaPing checks this server from the outside
-      ({{ 'a real game-server query' if b.connect else 'the site itself, over HTTPS' }}) and emails
-      <b style="color:var(--muted)">{{ user.email }}</b> the moment it stops answering.</p>
-
-    <div id="monitor" data-url="/servers/{{ b.id }}/monitor/data.json">
-      <div class="tfrow" role="group" aria-label="Time range">
-        <button type="button" class="btn tf" data-tf="24h" aria-pressed="true">24h</button>
-        <button type="button" class="btn tf" data-tf="7d" aria-pressed="false">7 days</button>
-        <button type="button" class="btn tf" data-tf="30d" aria-pressed="false">30 days</button>
-      </div>
-      <div class="mx-grid">
-        <div class="mx-card" style="display:flex; flex-direction:column; justify-content:center">
-          <div class="mx-title">Uptime</div>
-          <div class="mx-now" data-stat="uptime" style="font-size:2rem; margin:.2rem 0">—</div>
-          <div class="note" data-stat="avg" style="margin:0"></div>
-        </div>
-        <div data-chart="rt" class="mx-wide" style="grid-column:auto"></div>
-      </div>
-      <p class="note" style="margin:.8rem 0 0">Checked from PoppaPing's network every few minutes. Full history,
-        more alert channels and status pages live on the <a href="{{ settings.POPPAPING_BASE_URL }}/dashboard" target="_blank" rel="noopener">PoppaPing dashboard</a>.</p>
-    </div>
-    {% elif user.poppaping_api_key %}
-    <p class="note" style="margin:0 0 .9rem">Your PoppaPing account is connected. One click sets up an
-      outside-in uptime check ({{ 'a real game-server query' if b.connect else 'on the site itself' }})
-      with email alerts when it goes down.</p>
-    <form method="post" action="/servers/{{ b.id }}/monitor">
-      <button class="btn primary" type="submit">Monitor with PoppaPing</button>
-    </form>
-    {% else %}
-    <p class="note" style="margin:0 0 .9rem">Get an email the moment this server stops answering —
-      powered by <a href="{{ settings.POPPAPING_BASE_URL }}" target="_blank" rel="noopener">PoppaPing</a>, watching
-      from outside Warpyard's own network.</p>
-    {% if partner_on %}
-    <form method="post" action="/servers/{{ b.id }}/monitor/enable">
-      <button class="btn primary" type="submit">Enable monitoring</button>
-    </form>
-    <p class="note">Creates a free PoppaPing account for {{ user.email }}, connects it, and starts
-      watching this server — one click, nothing to sign up for. Already use PoppaPing? Connect your
-      API key on the <a href="/account#monitoring">Account page</a> instead.</p>
-    {% else %}
-    <p class="note" style="margin:0">Connect your PoppaPing API key on the
-      <a href="/account#monitoring">Account page</a> to enable one-click monitoring here.</p>
-    {% endif %}
-    {% endif %}
-  </section>
-
-  <!-- ── Custom domains ── -->
-  <section class="pane" id="pane-domains" role="tabpanel" aria-labelledby="tab-domains" hidden>
-    <p class="note" style="margin:0 0 .9rem">
-      Point your own domain at this server, alongside <span class="mono">{{ b.hostname }}</span>. HTTPS is automatic.
-    </p>
-    {% if derr %}<div class="err">{{ derr }}</div>{% endif %}
-    {% if b.domains %}
-    <table class="keys">
-      {% for d in b.domains %}
-      <tr>
-        <td>
-          {% if d.status == 'active' %}<a href="{{ d.url }}" target="_blank" rel="noopener" class="mono">{{ d.hostname }}</a>
-          {% else %}<span class="mono">{{ d.hostname }}</span>{% endif %}
-          {% if d.status == 'pending' %}
-          <div class="note" style="margin-top:.4rem">
-            Add this DNS record, then it goes live automatically:
-            <code class="mono" style="display:inline-block; margin-top:.25rem; color:var(--accent-2)">{{ d.dns_record.type }} {{ d.dns_record.name }} → {{ d.dns_record.value }}</code>
-          </div>
-          {% endif %}
-        </td>
-        <td style="white-space:nowrap">
-          {% if d.status == 'active' %}<span class="light go"><span class="dot go"></span>Active</span>
-          {% else %}<span class="light" style="color:var(--amber)"><span class="dot" style="background:var(--amber)"></span>Pending DNS</span>{% endif %}
-        </td>
-        <td style="text-align:right; white-space:nowrap">
-          <form method="post" action="/servers/{{ b.id }}/domains/delete" style="display:inline"
-                onsubmit="return confirm('Remove {{ d.hostname }}?')">
-            <input type="hidden" name="hostname" value="{{ d.hostname }}">
-            <button class="btn danger ghost" type="submit" style="padding:.4rem .7rem">Remove</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </table>
-    {% else %}
-    <p style="color:var(--muted); font-size:.9rem">No custom domains yet.</p>
-    {% endif %}
-    <form method="post" action="/servers/{{ b.id }}/domains" style="display:flex; gap:.6rem; margin-top:.9rem; align-items:flex-end">
-      <div style="flex:1"><label class="fld" style="margin-top:0" for="domain">Add a domain</label>
-        <input id="domain" name="hostname" placeholder="app.example.com" class="mono"></div>
-      <button class="btn primary" type="submit">Add</button>
-    </form>
-  </section>
-
-  <!-- ── Add-ons (plain OS servers; game servers have their own Play card) ── -->
-  {% if not b.connect %}
-  <section class="pane" id="pane-addons" role="tabpanel" aria-labelledby="tab-addons" hidden>
-    <p class="note" style="margin:0 0 .9rem">One-command setups. Run every command below from <b>your own computer</b> — it reaches the server over SSH for you. Safe to re-run (e.g. after a rebuild).</p>
-    <div class="deflist">
-      <div class="def">
-        <div class="dt">Docker</div>
-        <div class="dd">
-          {% if b.addon_setup.docker %}
-          <code class="copy" data-copy="{{ b.addon_setup.docker }}" title="Click to copy" style="display:block; width:100%">{{ b.addon_setup.docker }}</code>
-          {% else %}
-          <p class="note" style="margin-top:0">The setup command appears here once the server finishes provisioning.</p>
-          {% endif %}
-          <p class="note">Installs Docker + Compose. Any container listening on port 80 is served at <span class="mono">https://{{ b.hostname }}</span>.</p>
-        </div>
-      </div>
-      <div class="def">
-        <div class="dt">Push&#8209;to&#8209;deploy</div>
-        <div class="dd">
-          <p class="note" style="margin-top:0">Netlify-style deploys: <span class="mono">git push</span> → build → live at <span class="mono">https://{{ b.hostname }}</span>.</p>
-          {% if b.addon_setup.pushdeploy %}
-          <p class="note"><b>1.</b>&nbsp; Set up the server (one time):</p>
-          <code class="copy" data-copy="{{ b.addon_setup.pushdeploy }}" title="Click to copy" style="display:block; width:100%">{{ b.addon_setup.pushdeploy }}</code>
-          <p class="note"><b>2.</b>&nbsp; In your project folder (one time):</p>
-          <code class="copy" data-copy="git remote add warpyard {{ b.pushdeploy_remote }}" title="Click to copy" style="display:block; width:100%">git remote add warpyard {{ b.pushdeploy_remote }}</code>
-          <p class="note"><b>3.</b>&nbsp; Deploy — this is the whole workflow from now on:</p>
-          <code class="copy" data-copy="git push warpyard main" title="Click to copy" style="display:block; width:100%">git push warpyard main</code>
-          <p class="note">Plain files are served as-is. If your repo has a <span class="mono">package.json</span> it runs
-            <span class="mono">npm ci &amp;&amp; npm run build</span> and serves the build output
-            (<span class="mono">dist</span>/<span class="mono">build</span>/<span class="mono">out</span>/<span class="mono">public</span>).</p>
-          {% else %}
-          <p class="note">The setup commands appear here once the server finishes provisioning.</p>
-          {% endif %}
-        </div>
-      </div>
-    </div>
-  </section>
-  {% endif %}
-
-  <!-- ── Snapshots ── -->
-  <section class="pane" id="pane-snapshots" role="tabpanel" aria-labelledby="tab-snapshots" hidden>
-    <p class="note" style="margin:0 0 .9rem">Instant point-in-time saves on the same host — great before a risky change. Roll back anytime.</p>
-    {% if snapshots %}
-    <table class="keys">
-      {% for snap in snapshots %}
-      <tr>
-        <td class="mono" style="font-size:.85rem">{{ snap.name }}</td>
-        <td style="text-align:right; white-space:nowrap">
-          <form method="post" action="/servers/{{ b.id }}/snapshot/{{ snap.name }}/rollback" style="display:inline"
-                onsubmit="return confirm('Roll {{ b.label }} back to {{ snap.name }}? Changes since then are lost, and the server reboots.')">
-            <button class="btn" type="submit" style="padding:.4rem .7rem">Roll back</button>
-          </form>
-          <form method="post" action="/servers/{{ b.id }}/snapshot/{{ snap.name }}/delete" style="display:inline"
-                onsubmit="return confirm('Delete snapshot {{ snap.name }}?')">
-            <button class="btn danger ghost" type="submit" style="padding:.4rem .7rem">Delete</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </table>
-    {% else %}
-    <p style="color:var(--muted); font-size:.9rem">No snapshots yet.</p>
-    {% endif %}
-    <form method="post" action="/servers/{{ b.id }}/snapshot" style="display:flex; gap:.6rem; margin-top:.9rem; align-items:flex-end">
-      <div style="flex:1"><label class="fld" style="margin-top:0" for="snapname">New snapshot name</label>
-        <input id="snapname" name="name" placeholder="before-upgrade" class="mono"></div>
-      <button class="btn primary" type="submit">Take snapshot</button>
-    </form>
-  </section>
-
-  <!-- ── Backups ── -->
-  <section class="pane" id="pane-backups" role="tabpanel" aria-labelledby="tab-backups" hidden>
-    <p class="note" style="margin:0 0 .9rem">Nightly off-host backups (kept 7 daily + 4 weekly), stored away from the server's own disk — unlike snapshots, they survive losing the host. Free during beta.</p>
-    {% if derr %}<p class="note" style="color:var(--danger); margin:0 0 .9rem">{{ derr }}</p>{% endif %}
-    <form method="post" action="/servers/{{ b.id }}/backups/toggle" style="display:flex; gap:.6rem; align-items:center; margin-bottom:.9rem">
-      {% if b.backups_enabled %}
-      <span style="font-size:.9rem">Backups are <strong>on</strong>{% if b.last_backup_at %} — last backup {{ b.last_backup_at.strftime('%b %-d, %H:%M UTC') }}{% else %} — first one runs tonight{% endif %}.</span>
-      <button class="btn ghost" type="submit" style="padding:.4rem .7rem">Turn off</button>
-      {% else %}
-      <span style="font-size:.9rem; color:var(--muted)">Backups are <strong>off</strong> for this server.</span>
-      <button class="btn primary" type="submit" style="padding:.4rem .7rem">Turn on</button>
-      {% endif %}
-    </form>
-    {% if b.backups_enabled %}
-    {% if backups_err %}<p style="color:var(--muted); font-size:.9rem">{{ backups_err }}</p>{% endif %}
-    {% if backups %}
-    <table class="keys">
-      {% for bk in backups %}
-      <tr>
-        <td class="mono" style="font-size:.85rem">{{ bk.created_at[:16].replace('T',' ') if bk.created_at else '—' }} UTC</td>
-        <td style="font-size:.85rem; color:var(--muted)">{{ bk.size_gb }} GB{% if bk.verified == 'ok' %} · verified{% endif %}</td>
-        <td style="text-align:right; white-space:nowrap">
-          <form method="post" action="/servers/{{ b.id }}/backups/restore" style="display:inline"
-                onsubmit="return confirm('Restore {{ b.label }} from this backup? The server\'s CURRENT disk is replaced with the backup and it reboots. Changes since then are lost.')">
-            <input type="hidden" name="volid" value="{{ bk.id }}">
-            <button class="btn" type="submit" style="padding:.4rem .7rem">Restore</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </table>
-    {% elif not backups_err %}
-    <p style="color:var(--muted); font-size:.9rem">No backups yet — the first nightly one lands within 24h, or take one now.</p>
-    {% endif %}
-    <form method="post" action="/servers/{{ b.id }}/backups/now" style="margin-top:.9rem">
-      <button class="btn" type="submit" {% if b.busy %}disabled{% endif %}>Back up now</button>
-    </form>
-    {% endif %}
-  </section>
-
-  <!-- ── Activity ── -->
-  <section class="pane log" id="pane-activity" role="tabpanel" aria-labelledby="tab-activity" hidden>
-    {% for e in events %}
-    <div class="row"><span class="a">{{ e.action }}</span><span class="s">{{ e.status }}</span></div>
-    {% else %}
-    <div class="row"><span class="s">No entries yet.</span></div>
-    {% endfor %}
-  </section>
+{# the first panel answers three things without scrolling: where it is, how big it is, how to get in #}
+<div class="hero">
+{% call ui.card(extra='aria-label="Summary"') %}
+<div class="wy-server__summary">
+<div class="wy-server__stack">
+<h2 class="wy-server__summary-label">{{ "Connect address" if b.connect else "Hostname" }}</h2>
+{% if b.connect %}
+<div class="wy-server__addr">{{ ui.command(b.connect.endpoints[0].endpoint) }}</div>
+{% if b.connect.install_secs_left and b.connect.install_secs_left > 0 %}
+<p class="wy-server__note wy-row" data-install-secs="{{ b.connect.install_secs_left }}">{{ ui.badge("Installing", "info", pulse=True) }}<span>The game is still installing. Ready in about <span data-install-min>{{ (b.connect.install_secs_left // 60) + 1 }}</span> min.</span></p>
+{% elif b.sleeping or b.waking %}
+<p class="wy-server__note">Asleep. Game ports cannot wake it: press Wake, or open the hostname, and it is back in about a minute.</p>
+{% elif not b.running %}
+<p class="wy-server__note">The server is {{ b.status_label|lower }}. The address works once it is running.</p>
+{% else %}
+<p class="wy-server__note">Paste this into the game. Details are under Overview.</p>
+{% endif %}
+{% elif access.web_url %}
+<div class="wy-server__addr"><a href="{{ access.web_url }}" target="_blank" rel="noopener">{{ b.hostname }}{{ ui.icon("external-link", 12) }}</a>{{ ui.icon_button("copy", "Copy hostname", size="sm", extra='data-wy-copy data-copy="' ~ (b.hostname|e) ~ '"') }}</div>
+{% if b.sleeping or b.waking %}
+<p class="wy-server__note">Asleep. The first visit to this address wakes it; visitors see a waking-up page for about a minute.</p>
+{% elif b.app_install_secs and b.app_install_secs > 0 %}
+<p class="wy-server__note wy-row" data-install-secs="{{ b.app_install_secs }}">{{ ui.badge("Setting up", "info", pulse=True) }}<span>The app is still setting up. Ready in about <span data-install-min>{{ (b.app_install_secs // 60) + 1 }}</span> min; the address shows a welcome page until then.</span></p>
+{% else %}
+<p class="wy-server__note">Serves whatever your server runs on port 80. HTTPS is automatic.</p>
+{% endif %}
+{% else %}
+<div class="wy-server__addr wy-muted">{{ b.hostname }}</div>
+<p class="wy-server__note">Live once the server is running.</p>
+{% endif %}
+</div>
+<div class="wy-server__stack">
+<h2 class="wy-server__summary-label">Size</h2>
+<dl class="wy-server__specs">
+<div><dt>vCPU</dt><dd>{{ spec.vcpus }}</dd></div>
+<div><dt>Memory</dt><dd>{{ spec.memory_gb }} GB</dd></div>
+<div><dt>Disk</dt><dd>{{ spec.disk_gb }} GB</dd></div>
+</dl>
+<p class="wy-server__note">{{ b.plan_name }} · <a href="/servers/{{ b.id }}/resize">Resize</a></p>
+</div>
+{%- if spark %}
+<div class="wy-server__stack wy-server__load wy-kind--{{ b.type }}">
+<h2 class="wy-server__summary-label">CPU</h2>
+<div class="wy-server__load-row"><span class="wy-server__load-now">{{ spark.last }}%</span><svg class="wy-spark__line wy-server__load-line" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polygon class="wy-spark__area" points="0,24 {{ spark.points }} 100,24"/><polyline points="{{ spark.points }}" fill="none" vector-effect="non-scaling-stroke"/></svg></div>
+<p class="wy-server__note">The last few hours. The <a href="#metrics">Metrics</a> tab has the full history.</p>
+</div>
+{%- endif %}
+<div class="wy-server__stack">
+<h2 class="wy-server__summary-label">SSH</h2>
+{% if access.ssh_cmd %}
+<div class="wy-server__ssh">{{ ui.command(access.ssh_cmd) }}</div>
+<p class="wy-server__note">{% if access.key_names %}Signs in with the SSH keys installed when the server was built.{% else %}No SSH key on your account yet. The browser console needs none.{% endif %}</p>
+{% else %}
+<p class="wy-server__note">Ready once the server is created. The browser console needs no key.</p>
+{% endif %}
+</div>
+</div>
+{% endcall %}
 </div>
 
-<style>
-  /* primary-address hero */
-  .hero{margin-top:1.6rem; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--surface);
-    box-shadow:var(--shadow); padding:1.15rem 1.3rem}
-  .hero-k{font:600 .6rem/1 var(--mono); letter-spacing:.15em; text-transform:uppercase; color:var(--dim); margin-bottom:.55rem}
-  .hero-v{font-family:var(--mono); font-size:1.05rem; word-break:break-all}
-  code.hero-v{padding:.55rem .75rem}
-  a.hero-v{color:var(--accent-2)} a.hero-v:hover{color:var(--text)}
+{% if show_next %}
+{# setup guide, step 3: shown once on the server the guide created, until dismissed #}
+{% set dismiss_form %}<form method="post" action="/welcome/done"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="/servers/{{ b.id }}">{{ ui.button("Dismiss", "ghost", size="sm", type="submit") }}</form>{% endset %}
+{% call ui.card("What next", actions_html=dismiss_form, id="welcome-next", extra='aria-label="What next"') %}
+<p class="wy-server__note">Setup guide · 3 of 3</p>
+{% include "_welcome_next.html" %}
+{% endcall %}
+{% endif %}
 
-  /* tabs */
-  .tabs{display:flex; gap:.15rem; border-bottom:1px solid var(--line); margin-top:1.8rem;
-    overflow-x:auto; scrollbar-width:none}  /* scrollable on narrow screens, no visible bar */
-  .tabs::-webkit-scrollbar{display:none}
-  .tabs [role=tab]{appearance:none; background:none; border:none; border-bottom:2px solid transparent;
-    color:var(--muted); font:550 .86rem/1 var(--sans); padding:.65rem .85rem; cursor:pointer;
-    white-space:nowrap; transition:color .14s}
-  .tabs [role=tab]:hover{color:var(--text)}
-  .tabs [role=tab][aria-selected="true"]{color:var(--text); border-bottom-color:var(--accent)}
-  .tabs [role=tab]:focus-visible{outline:2px solid var(--accent); outline-offset:-2px; border-radius:6px}
-  .tabs .ct{display:inline-block; min-width:1.15rem; padding:.12rem .3rem; border-radius:6px; text-align:center;
-    font:600 .68rem/1 var(--mono); background:var(--surface-2); color:var(--muted); margin-left:.15rem}
-  .pane{padding-top:1.3rem}
-  .pane[hidden]{display:none}
+{#- tabs keep the product's data-tab keys so the routes' #hash redirects still land on the right pane -#}
+{%- set tab_list = [
+  {"id": "access", "label": "Overview"},
+  {"id": "metrics", "label": "Metrics"},
+  {"id": "monitoring", "label": "Monitoring", "count": ("On" if b.monitor_id else none)},
+  {"id": "domains", "label": "Domains", "count": (b.domains|length if b.domains else none)}] %}
+{%- if not b.connect %}{% set tab_list = tab_list + [{"id": "addons", "label": "Add-ons"}] %}{% endif %}
+{%- set tab_list = tab_list + [
+  {"id": "snapshots", "label": "Snapshots", "count": (snapshots|length if snapshots else none)},
+  {"id": "backups", "label": "Backups", "count": (backups|length if backups else none)},
+  {"id": "activity", "label": "Activity"}] %}
+{% if saved %}{{ ui.flash(saved, "success") }}{% endif %}
+{% if b.error_summary %}
+{% call ui.notice(tone="danger", extra='role="alert"') %}{{ b.error_summary }}{% if user.is_admin and b.error_detail %}
+<details class="wy-server__error-detail"><summary>Job error (admins only)</summary><pre class="wy-mono">{{ b.error_detail }}</pre></details>{% endif %}{% endcall %}
+{% endif %}
+{{ ui.tabs("server", tab_list, "access", label="Server sections", tab_prefix="tab-", panel_prefix="pane-") }}
 
-  /* nightly-restart switch + time */
-  .switch{position:relative; width:36px; height:21px; flex:none; cursor:pointer}
-  .switch input{position:absolute; opacity:0; inset:0; margin:0; cursor:pointer}
-  .switch i{position:absolute; inset:0; border-radius:999px; background:var(--surface-2);
-    border:1px solid var(--line-2); transition:background .15s, border-color .15s}
-  .switch i::after{content:""; position:absolute; top:2px; left:2px; width:15px; height:15px;
-    border-radius:50%; background:var(--muted); transition:left .15s, background .15s}
-  .switch input:checked + i{background:var(--accent-soft); border-color:var(--accent)}
-  .switch input:checked + i::after{left:17px; background:var(--accent-2)}
-  .switch input:focus-visible + i{outline:2px solid var(--accent); outline-offset:2px}
-  #restart-form input[type=time]{width:auto; padding:.4rem .55rem; font-family:var(--mono); font-size:.85rem;
-    color-scheme:dark}
-  #restart-form:not(:has(input:checked)) input[type=time]{opacity:.45}  /* dimmed until the toggle is on */
+{#- ── Overview ── -#}
+{% call ui.tabpanel("access", "server", "access", tab_prefix="tab-", panel_prefix="pane-") %}
+<div class="wy-stack">
+{% if perr %}{{ ui.notice(perr, "danger", extra='role="alert"') }}{% endif %}
 
-  /* metrics tab: chart chrome (.tfrow/.mx-*) lives in base.html — shared with the admin Host page */
-</style>
-<script src="/static/wycharts.js"></script>
-<script>
-  // tabs: hash-linked so form posts land back on the right one (#domains, #snapshots)
+{% call ui.card("Usage") %}
+<div class="wy-stack">
+{% call ui.stat_row() %}
+{{ ui.stat("Transfer", tr.used_gb ~ " GB", delta=(("of " ~ tr.allowance_gb ~ " GB this month") if tr.allowance_gb else "this month")) }}
+{{ ui.stat("Snapshots", snapshots|length) }}
+{% if b.backups_enabled %}{{ ui.stat("Backups", "—" if backups_err else backups|length, delta=(("last " ~ ago(b.last_backup_at)) if b.last_backup_at else "first one runs tonight")) }}{% else %}{{ ui.stat("Backups", "Off", mono=False) }}{% endif %}
+{% endcall %}
+{% if tr.allowance_gb %}{{ ui.quota("Transfer this month", tr.used_gb, tr.allowance_gb, unit="GB") }}{% endif %}
+</div>
+{% endcall %}
+
+{% call ui.card("Connection") %}
+{% call ui.kv() %}
+{% if b.connect %}
+{% call ui.kv_row("Connect") %}
+<div class="wy-server__stack">
+{% for e in b.connect.endpoints %}
+<div class="wy-row">{{ ui.command(e.endpoint) }}<span class="wy-muted wy-text-sm">{{ e.proto|upper }}{% if b.connect.endpoints|length > 1 %} · port {{ e.internal_port }}{% endif %}</span></div>
+{% if e.port_endpoint %}<div class="wy-kv__note">No port needed in Minecraft: Java edition. Anything that asks for one can use <span class="wy-mono">{{ e.port_endpoint }}</span>.</div>{% endif %}
+{% endfor %}
+{% if b.connect.guidance %}<div class="wy-kv__note wy-server__prose">{{ b.connect.guidance }}</div>{% endif %}
+</div>
+{% endcall %}
+{% endif %}
+{% call ui.kv_row("SSH") %}
+{% if access.ssh_cmd %}
+{{ ui.command(access.ssh_cmd) }}
+{% if access.ssh_jump %}<div class="wy-kv__note">Or by name, without the port:</div>
+{{ ui.command(access.ssh_jump) }}{% endif %}
+<div class="wy-kv__note">{% if access.key_names %}Signs in with your SSH key{{ 's' if access.key_names|length > 1 }}: {{ access.key_names|join(', ') }}.{% else %}<a href="/account#access">Add an SSH key</a> first. Access is key-based.{% endif %}</div>
+{% else %}<span class="wy-muted">Available once the server is running.</span>{% endif %}
+{% endcall %}
+{% call ui.kv_row("Console") %}
+{% if b.running %}
+{{ ui.button("Open console", size="sm", icon="square-terminal", href="/servers/" ~ b.id ~ "/console", extra='target="_blank" rel="noopener"') }}
+<div class="wy-kv__note">A root shell in your browser. Works even when SSH or the network is down.</div>
+{% else %}
+{{ ui.button("Open console", size="sm", icon="square-terminal", disabled=True) }}
+<div class="wy-kv__note">{% if b.status == 'booting' %}Available once the server finishes booting.{% else %}Power on the server to open a console.{% endif %}</div>
+{% endif %}
+{% endcall %}
+{% if b.connect %}
+{% call ui.kv_row("Web") %}
+{% if access.web_url %}<a class="wy-mono" href="{{ access.web_url }}" target="_blank" rel="noopener">{{ access.web_url }}</a><div class="wy-kv__note">Anything the server runs on port 80 shows up here.</div>{% else %}<span class="wy-muted">—</span>{% endif %}
+{% endcall %}
+{% endif %}
+{% if b.deploy %}
+{% call ui.kv_row("Push to deploy") %}
+<div class="wy-server__stack">
+<p class="wy-server__note">Every <span class="wy-mono">git push</span> to <span class="wy-mono">main</span> builds your repository and swaps it live at {% if b.running %}<a href="https://{{ b.hostname }}" target="_blank" rel="noopener">{{ b.hostname }}</a>{% else %}<span class="wy-mono">{{ b.hostname }}</span>{% endif %}.</p>
+{{ ui.code(b.deploy.commands|join("\n"), lang="bash", id="wy-deploy-cmds") }}
+<p class="wy-server__note">With a <span class="wy-mono">package.json</span> it runs <span class="wy-mono">npm ci &amp;&amp; npm run build</span> and publishes <span class="wy-mono">dist/</span> (or build, out, public); otherwise your files are served as they are. Authenticates with your SSH key.</p>
+<p class="wy-server__note">Branch previews: push any other branch and it gets its own URL, <span class="wy-mono">https://&lt;branch&gt;--{{ b.hostname }}</span>. Delete the branch (<span class="wy-mono">git push warpyard :branch</span>) to take it down. Up to 10 at a time. Servers created before deploy image v2 need a one-time update: <span class="wy-mono">curl -fsSL {{ settings.PUBLIC_URL }}/updates/update-previews.sh | sudo bash</span>.</p>
+</div>
+{% endcall %}
+{% endif %}
+{% if b.image_guidance and not b.connect and not b.deploy %}
+{% call ui.kv_row("How to use") %}<p class="wy-server__prose">{{ b.image_guidance }}</p>{% endcall %}
+{% endif %}
+{% if user.private_network %}
+{% call ui.kv_row("Private IP") %}<span class="wy-mono">{{ b.ipv4 }}</span><div class="wy-kv__note">Reachable from your other servers only, never from the internet.</div>{% endcall %}
+{% endif %}
+{% endcall %}
+{% endcall %}
+
+{% call ui.card("Port forwards", flush=True) %}
+{% call ui.table([{"label": "Port", "key": "port"}, {"label": "Public endpoint", "key": "endpoint"}, {"label": "Source", "key": "source"}, {"label": "Open to", "key": "access"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Port forwards") %}
+{% for p in b.ports %}
+<tr>
+<td data-label="Port" class="wy-mono">{{ p.protocol|upper }} {{ p.port }}</td>
+<td data-label="Public endpoint">{{ ui.command(p.endpoint) }}</td>
+<td data-label="Source">{% if p.source == 'system' %}{{ 'SSH' if p.port == 22 else 'Managed' }}{% else %}Added by you{% endif %}</td>
+<td data-label="Open to">{% if p.allow_from %}<span class="wy-mono wy-text-xs">{{ p.allow_from|join(', ') }}</span>{% else %}Anyone{% endif %}</td>
+<td class="wy-table__actions">{% if p.source != 'system' %}{{ ui.button("Remove", "danger", size="sm", extra='data-wy-open="wy-port-remove-' ~ p.id ~ '" aria-haspopup="dialog"') }}{% endif %}</td>
+</tr>
+{% else %}
+{{ ui.table_empty(5, "No port forwards yet. They appear once the server is provisioned.", icon="network") }}
+{% endfor %}
+{% endcall %}
+<div class="wy-server__pad">
+<form method="post" action="/servers/{{ b.id }}/ports" class="wy-server__form"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<div class="wy-server__narrow">{{ ui.select("protocol", "Protocol", [("tcp", "TCP"), ("udp", "UDP")]) }}</div>
+{{ ui.field("port", "Server port", type="number", placeholder="8080", mono=True, required=True, extra='min="1" max="65535" inputmode="numeric"') }}
+{{ ui.button("Add port forward", "primary", type="submit", icon="plus") }}
+</form>
+<p class="wy-server__note">Publishes a port your server listens on at a public endpoint on {{ b.hostname }}, live in about 30 seconds. Up to {{ max_user_ports }} of your own; managed forwards are handled for you.</p>
+{% if b.ports %}
+<form method="post" action="/servers/{{ b.id }}/ports/access" class="wy-server__form"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{% set port_opts = [] %}{% for p in b.ports %}{% set _ = port_opts.append((p.id|string, p.protocol|upper ~ " " ~ p.port ~ (" (SSH)" if p.port == 22 and p.source == 'system' else ""))) %}{% endfor %}
+<div class="wy-server__narrow">{{ ui.select("mapping_id", "Port", port_opts, id="fw-port") }}</div>
+{{ ui.field("allow_from", "Allowed addresses", id="fw-allow", placeholder=client_ip or "203.0.113.7, 198.51.100.0/24", mono=True, optional=True, autocomplete="off") }}
+{{ ui.button("Save firewall rule", type="submit", icon="shield-check") }}
+</form>
+<p class="wy-server__note">Limits who can connect to a port to the IPv4 addresses or ranges you list (comma-separated); leave it empty to open the port to anyone again. Applies at the edge in about 30 seconds, and to SSH by name as well.{% if client_ip %} You are connecting from <span class="wy-mono">{{ client_ip }}</span>.{% endif %} The browser console always works, so a wrong SSH rule can't lock you out.</p>
+{% endif %}
+</div>
+{% endcall %}
+
+{% call ui.card("Settings") %}
+{% call ui.kv() %}
+{# game-only by design (2026-07-13) — but an ACTIVE schedule always shows, so a
+   server can never be invisibly auto-rebooting (portrait/resident, 2026-07-14) #}
+{% if b.connect or b.restart_enabled %}
+{% call ui.kv_row("Nightly restart") %}
+<form method="post" action="/servers/{{ b.id }}/restart-schedule" id="restart-form" class="wy-server__toggle"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ switch_on("enabled", "Restart every night", checked=b.restart_enabled, id="wy-restart-enabled", help="Saves as soon as you change it.", extra='data-wy-autosubmit') }}
+{{ ui.field("at", "Time (UTC)", type="time", value=b.restart_at or "09:00", mono=True, extra='data-wy-autosubmit') }}
+<span class="wy-muted wy-text-xs" id="restart-local"></span>
+</form>
+<div class="wy-kv__note">{% if b.connect %}Keeps a game server healthy. If anyone is online at that time it waits until the server is empty.{% else %}Reboots the server once a day at the chosen time. Turning it off hides this control; the API and MCP can turn it back on.{% endif %}</div>
+{% endcall %}
+{% endif %}
+{% call ui.kv_row("Auto-sleep") %}
+<form method="post" action="/servers/{{ b.id }}/autosleep" id="autosleep-form" class="wy-server__toggle"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ switch_on("enabled", "Sleep when idle", checked=b.autosleep_days, id="wy-autosleep-enabled", help="Saves as soon as you change it.", extra='data-wy-autosubmit') }}
+{%- set day_options = [] %}
+{%- for d in b.autosleep_choices %}{% set _ = day_options.append((d, d ~ (" day" if d == 1 else " days"))) %}{% endfor %}
+{{ ui.select("days", "After", day_options, selected=(b.autosleep_days or 7), extra='data-wy-autosubmit') }}
+</form>
+<div class="wy-kv__note">Powers the server off after that many idle days (no real traffic or CPU) and wakes it on the first visit to <span class="wy-mono">https://{{ b.hostname }}</span>; visitors see a waking-up page for about a minute. SSH and game ports do not wake it: use Wake here, or the API. A server you power off yourself never wakes on its own{% if b.connect %}; a game server with players online is never put to sleep{% endif %}.</div>
+{% endcall %}
+{%- if platform_setting("feature_notes_tags") %}
+{% call ui.kv_row("Notes and tags") %}
+<form method="post" action="/servers/{{ b.id }}/metadata" class="wy-stack wy-stack--tight" id="metadata-form"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ ui.field("tags", "Tags", value=b.tags|join(", "), id="server-tags", mono=True, placeholder="prod, client-a", help="Up to 8, separated by commas. Lowercase letters, digits and hyphens. The servers list can filter by tag.", extra='autocapitalize="none" spellcheck="false" maxlength="220"') }}
+{{ ui.textarea("notes", "Notes", value=b.notes, rows=3, id="server-notes", help="What this server is for and anything worth remembering about it. Shown here and in the API.", extra='maxlength="2000"') }}
+<div class="wy-row">{{ ui.button("Save notes and tags", size="sm", type="submit") }}</div>
+</form>
+{% endcall %}
+{%- endif %}
+{%- if b.protected or platform_setting("feature_delete_protection") %}
+{% call ui.kv_row("Delete protection") %}
+<form method="post" action="/servers/{{ b.id }}/protection" class="wy-row" id="protection-form"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{% if b.protected %}
+{{ ui.badge("Locked", "success", icon="lock") }}<span class="wy-text-sm">Delete and rebuild are refused until you unlock it.</span>
+<input type="hidden" name="enabled" value="">
+{{ ui.button("Unlock", size="sm", type="submit") }}
+{% else %}
+<input type="hidden" name="enabled" value="on">
+{{ ui.button("Lock against delete", size="sm", type="submit", icon="lock") }}
+{% endif %}
+</form>
+<div class="wy-kv__note">A locked server cannot be deleted or rebuilt from the dashboard, the API or an AI assistant. Power, resize, snapshots and backups still work. Unlock it here when you really mean to remove it.</div>
+{% endcall %}
+{%- endif %}
+{% call ui.kv_row("Access protection") %}
+<form method="post" action="/servers/{{ b.id }}/gate" class="wy-row"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{% if b.gated %}
+{{ ui.badge("Protected", "success", icon="lock") }}<span class="wy-text-sm">Visitors sign in to Warpyard before the site loads.</span>
+<input type="hidden" name="enabled" value="">
+{{ ui.button("Turn off", size="sm", type="submit") }}
+{% else %}
+<input type="hidden" name="enabled" value="on">
+{{ ui.button("Require Warpyard sign-in", size="sm", type="submit", icon="lock") }}
+{% endif %}
+</form>
+<div class="wy-kv__note">Puts the site behind the Warpyard sign-in: the edge asks every visitor to sign in as a member before the site loads. Good for private dashboards, admin panels or a jump host. Uses edge-terminated TLS while on.</div>
+{% endcall %}
+{% if b.user_data %}
+{% call ui.kv_row("Cloud-config") %}
+<details id="cloud-config" class="wy-server__details">
+<summary>Show the cloud-config applied at creation</summary>
+{{ ui.code(b.user_data, lang="yaml", id="wy-cloud-config") }}
+</details>
+<div class="wy-kv__note">Read-only. It was merged with the platform's own user-data (hostname, root SSH keys) on first boot and is applied again on rebuild. Set at creation; it cannot be edited afterwards.</div>
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endcall %}
+</div>
+{% endcall %}
+
+{#- ── Metrics ── -#}
+{% call ui.tabpanel("metrics", "server", "access", tab_prefix="tab-", panel_prefix="pane-") %}
+<div class="wy-stack" id="metrics" data-url="/servers/{{ b.id }}/metrics.json" data-guest-url="/servers/{{ b.id }}/guest.json">
+<div class="wy-row">
+<p class="wy-server__note">Measured at the host, averaged per point. Updates every 30 seconds.</p>
+<div class="wy-segmented wy-spacer" role="group" aria-label="Time range">{{ ui.button("Hour", "ghost", extra='data-tf="hour" aria-pressed="true"') }}{{ ui.button("Day", "ghost", extra='data-tf="day" aria-pressed="false"') }}{{ ui.button("Week", "ghost", extra='data-tf="week" aria-pressed="false"') }}</div>
+</div>
+<div class="wy-charts">
+<div class="wy-card wy-chart" data-chart="cpu" aria-busy="true"><div class="wy-card__body">{{ ui.skeleton("block") }}</div></div>
+<div class="wy-card wy-chart" data-chart="mem" aria-busy="true"><div class="wy-card__body">{{ ui.skeleton("block") }}</div></div>
+<div class="wy-card wy-chart wy-chart--wide" data-chart="net" aria-busy="true"><div class="wy-card__body">{{ ui.skeleton("block") }}</div></div>
+</div>
+<p class="wy-server__note">Transfer this month ({{ tr.month }}): {{ tr.in_gb }} GB in + {{ tr.out_gb }} GB out = {{ tr.used_gb }} GB{% if tr.allowance_gb %} of the plan's {{ tr.allowance_gb }} GB allowance{% endif %}. Counted per calendar month (UTC); sustained full-CPU load is flagged by email.</p>
+{#- what the server reports about itself (stats add-on, app/guest.py) -#}
+{% set g = b.guest %}
+{% call ui.card("Memory and disk, reported by the server") %}
+<div class="wy-server__stack" id="guest-stats">
+{% if g.installed %}
+{% if g.disk_alert %}{{ ui.notice("A disk is at " ~ g.disk_alert_pct ~ "% or more. Free some space or move to a plan with a larger disk.", "danger", extra='role="alert"') }}{% endif %}
+{% if not g.live %}{{ ui.notice("No report since " ~ ago(g.seen) ~ ". That is expected while the server is off. After a rebuild, run the setup command below again.", "warning") }}{% endif %}
+<p class="wy-server__note">Sent by the server itself every minute{% if g.live %} (last report {{ reltime(g.seen) }}){% endif %}. Memory here leaves out the cache the system hands back when asked, which the host chart above counts as used. You get an email when a disk passes {{ g.disk_alert_pct }}%.</p>
+<div class="wy-charts">
+<div class="wy-card wy-chart" data-chart="gmem" aria-busy="true"><div class="wy-card__body">{{ ui.skeleton("block") }}</div></div>
+<div class="wy-card wy-chart" data-chart="gdisk" aria-busy="true"><div class="wy-card__body">{{ ui.skeleton("block") }}</div></div>
+</div>
+{% if g.disks %}
+<ul class="wy-server__steps" id="guest-disks">
+{% for d in g.disks %}<li><span class="wy-mono">{{ d.mount }}</span> {{ "%.0f"|format(d.pct) }}% full: {{ "%.1f"|format(d.used / 1073741824) }} of {{ "%.1f"|format(d.total / 1073741824) }} GB used, {{ "%.1f"|format(d.free / 1073741824) }} GB free</li>{% endfor %}
+</ul>
+{% endif %}
+{% if not g.live and (g.setup or g.setup_local) %}{{ ui.code(g.setup or g.setup_local, lang="bash", id="wy-addon-stats") }}{% endif %}
+{% else %}
+<p class="wy-server__note">The host can't see inside a server, so the charts above count cache as used memory and know nothing about disk space. Turn this on and the server reports its real memory use and how full each disk is, and you get an email before a disk fills up. It only sends numbers out; nothing connects into the server.</p>
+{% if g.setup %}
+<p class="wy-server__note">Run this once from your own computer. The charts appear here about a minute later.</p>
+{{ ui.code(g.setup, lang="bash", id="wy-addon-stats") }}
+{% elif b.status == "running" %}
+<p class="wy-server__note">Run this once in a shell on the server. The charts appear here about a minute later.</p>
+{{ ui.code(g.setup_local, lang="bash", id="wy-addon-stats") }}
+{% else %}
+<p class="wy-server__note">The setup command appears here once the server finishes provisioning.</p>
+{% endif %}
+{% endif %}
+</div>
+{% endcall %}
+</div>
+{% endcall %}
+
+{#- ── Uptime monitoring ── -#}
+{% call ui.tabpanel("monitoring", "server", "access", tab_prefix="tab-", panel_prefix="pane-") %}
+<div class="wy-stack">
+{% if merr %}{{ ui.notice(merr, "danger", extra='role="alert"') }}{% endif %}
+{% if b.monitor_id %}
+{% set monitor_actions %}{{ ui.button("Open dashboard", "ghost", size="sm", icon_right="external-link", href=settings.POPPAPING_BASE_URL ~ "/dashboard", extra='target="_blank" rel="noopener"') }}<form method="post" action="/servers/{{ b.id }}/monitor/delete"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Stop monitoring", size="sm", type="submit") }}</form>{% endset %}
+{% call ui.card("Uptime monitoring", actions_html=monitor_actions) %}
+<div class="wy-stack" id="monitor" data-url="/servers/{{ b.id }}/monitor/data.json">
+<div class="wy-row">{{ ui.badge("Monitoring on", "success") }}<p class="wy-server__note">Checked from outside Warpyard every few minutes ({{ 'a real game-server query' if b.connect else 'the site itself, over HTTPS' }}); {{ user.email }} gets an email the moment it stops answering. Uptime monitoring is powered by PoppaPing; full history, more alert channels and status pages live on its dashboard.</p></div>
+<div class="wy-row"><div class="wy-segmented" role="group" aria-label="Period">{{ ui.button("24 hours", "ghost", extra='data-tf="24h" aria-pressed="true"') }}{{ ui.button("7 days", "ghost", extra='data-tf="7d" aria-pressed="false"') }}{{ ui.button("30 days", "ghost", extra='data-tf="30d" aria-pressed="false"') }}</div></div>
+<div class="wy-charts">
+<div class="wy-card"><div class="wy-card__body"><div class="wy-stat"><div class="wy-stat__label">Uptime</div><div class="wy-stat__value wy-mono" data-stat="uptime">—</div><div class="wy-stat__delta wy-mono" data-stat="avg"></div></div></div></div>
+<div class="wy-card wy-chart" data-chart="rt" aria-busy="true"><div class="wy-card__body">{{ ui.skeleton("block") }}</div></div>
+</div>
+</div>
+{% endcall %}
+{% elif user.poppaping_api_key %}
+{% call ui.card("Uptime monitoring") %}
+<div class="wy-stack">
+<p class="wy-server__note">Checks this server from outside Warpyard every few minutes ({{ 'with a real game-server query' if b.connect else 'over HTTPS' }}) and emails {{ user.email }} when it stops answering. Powered by PoppaPing, with your connected account.</p>
+<form method="post" action="/servers/{{ b.id }}/monitor"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Turn on monitoring", "primary", type="submit", icon="gauge") }}</form>
+</div>
+{% endcall %}
+{% else %}
+{% call ui.card("Uptime monitoring") %}
+<div class="wy-stack">
+<p class="wy-server__note">Get an email the moment this server stops answering. Uptime monitoring is powered by PoppaPing, which checks from outside Warpyard's own network.</p>
+{% if partner_on %}
+<form method="post" action="/servers/{{ b.id }}/monitor/enable"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Turn on monitoring", "primary", type="submit", icon="gauge") }}</form>
+<p class="wy-server__note">Creates a free monitoring account for {{ user.email }}, connects it and starts watching this server. Already have one? Connect its API key under <a href="/account#monitoring">Account, Uptime monitoring</a> instead.</p>
+{% else %}
+<p class="wy-server__note">Connect your API key under <a href="/account#monitoring">Account, Uptime monitoring</a> to turn it on here.</p>
+{% endif %}
+</div>
+{% endcall %}
+{% endif %}
+</div>
+{% endcall %}
+
+{#- ── Domains ── -#}
+{% call ui.tabpanel("domains", "server", "access", tab_prefix="tab-", panel_prefix="pane-") %}
+<div class="wy-stack">
+{% if derr %}{{ ui.notice(derr, "danger", extra='role="alert"') }}{% endif %}
+{% call ui.card("Domains", flush=True) %}
+{% call ui.table([{"label": "Domain", "key": "hostname"}, {"label": "Status", "key": "status"}, {"label": "DNS record", "key": "dns"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Custom domains") %}
+{% for d in b.domains %}
+<tr>
+<td data-label="Domain">{% if d.status == 'active' %}<a class="wy-mono" href="{{ d.url }}" target="_blank" rel="noopener">{{ d.hostname }}</a>{% else %}<span class="wy-mono">{{ d.hostname }}</span>{% endif %}</td>
+<td data-label="Status">{% if d.status == 'active' %}{{ ui.badge("Active", "success") }}{% else %}{{ ui.badge("Waiting for DNS", "warning") }}{% endif %}</td>
+<td data-label="DNS record">{% if d.status == 'pending' and d.dns_record %}<span class="wy-row"><span class="wy-mono wy-text-xs">{{ d.dns_record.type }} {{ d.dns_record.name }}</span>{{ ui.command(d.dns_record.value) }}</span>{% else %}<span class="wy-muted">—</span>{% endif %}</td>
+<td class="wy-table__actions">{{ ui.button("Remove", "danger", size="sm", extra='data-wy-open="wy-domain-remove-' ~ loop.index ~ '" aria-haspopup="dialog"') }}</td>
+</tr>
+{% else %}
+{{ ui.table_empty(4, "No custom domains yet.", icon="globe") }}
+{% endfor %}
+{% endcall %}
+<div class="wy-server__pad">
+<form method="post" action="/servers/{{ b.id }}/domains" class="wy-server__form"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ ui.field("hostname", "Domain", id="domain", placeholder="app.example.com", mono=True, required=True, autocomplete="off") }}
+{{ ui.button("Add domain", "primary", type="submit", icon="plus") }}
+</form>
+<p class="wy-server__note">Point your domain at <span class="wy-mono">{{ b.hostname }}</span> with a CNAME record, then add it here. HTTPS is automatic once the record resolves.</p>
+{% if b.domains_need_update and b.addon_setup.domains %}
+<p class="wy-server__note">This server was created before custom domains reached servers that hold their own HTTPS certificate. Run this once from your computer, and every domain here gets its certificate within a couple of minutes:</p>
+{{ ui.code(b.addon_setup.domains, lang="bash", id="wy-addon-domains") }}
+{% elif b.tls_passthrough %}
+<p class="wy-server__note">This server holds its own HTTPS certificate, so a new domain takes up to two minutes to start answering.</p>
+{% endif %}
+</div>
+{% endcall %}
+</div>
+{% endcall %}
+
+{#- ── Add-ons (servers and containers; game servers have their connect card instead) ── -#}
+{% if not b.connect %}
+{% call ui.tabpanel("addons", "server", "access", tab_prefix="tab-", panel_prefix="pane-") %}
+<div class="wy-stack">
+{% if aerr %}{{ ui.notice(aerr, "danger", extra='role="alert"') }}{% endif %}
+<p class="wy-server__note">One-command setups. Run each command from your own computer; it reaches the server over SSH for you. Safe to run again, for example after a rebuild.</p>
+{% if ai_available %}
+{% call ui.notice(tone="info", icon="bot") %}This server can use the Warpyard AI endpoint (OpenAI-compatible, included with your account). Get your AI key under <a href="/account#ai">Account, AI</a>.{% endcall %}
+{% endif %}
+{% call ui.card("Docker") %}
+<div class="wy-server__stack">
+{% if b.addon_setup.docker %}
+{{ ui.code(b.addon_setup.docker, lang="bash", id="wy-addon-docker") }}
+{% else %}
+<p class="wy-server__note">The setup command appears here once the server finishes provisioning.</p>
+{% endif %}
+<p class="wy-server__note">Installs Docker and Compose. Any container listening on port 80 is served at <span class="wy-mono">https://{{ b.hostname }}</span>.</p>
+</div>
+{% endcall %}
+{% call ui.card("Push to deploy") %}
+<div class="wy-server__stack">
+<p class="wy-server__note">Every <span class="wy-mono">git push</span> builds the site and serves it at <span class="wy-mono">https://{{ b.hostname }}</span>.</p>
+{% if b.addon_setup.pushdeploy %}
+<ol class="wy-server__steps">
+<li>Set up the server (once).{{ ui.code(b.addon_setup.pushdeploy, lang="bash", id="wy-addon-pushdeploy") }}</li>
+<li>In your project folder (once).{{ ui.code("git remote add warpyard " ~ b.pushdeploy_remote, lang="bash", id="wy-addon-remote") }}</li>
+<li>Deploy. This is the whole workflow from now on.{{ ui.code("git push warpyard main", lang="bash", id="wy-addon-deploy") }}</li>
+</ol>
+<p class="wy-server__note">Plain files are served as they are. With a <span class="wy-mono">package.json</span> it runs <span class="wy-mono">npm ci &amp;&amp; npm run build</span> and serves the build output (dist, build, out or public).</p>
+<form method="post" action="/servers/{{ b.id }}/previews"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ switch_on("enabled", "Branch previews", checked=b.previews_enabled, id="wy-previews-enabled", disabled=(b.gated and not b.previews_enabled), help=("Not available while access protection is on." if (b.gated and not b.previews_enabled) else ("Push any other branch and it serves at https://<branch>--" ~ b.hostname ~ "; delete the branch (git push warpyard :branch) to take it down. Up to 10 at a time.")), extra='data-wy-autosubmit') }}
+</form>
+<p class="wy-server__note">Servers set up before deploy image v2 need this one-time update first:</p>
+{{ ui.code('ssh -p ' ~ access.ssh_port ~ ' ' ~ settings.SSH_LOGIN_USER ~ '@' ~ access.edge_host ~ ' "curl -fsSL ' ~ settings.PUBLIC_URL ~ '/updates/update-previews.sh | bash"', lang="bash", id="wy-addon-update") }}
+{% else %}
+<p class="wy-server__note">The setup commands appear here once the server finishes provisioning.</p>
+{% endif %}
+</div>
+{% endcall %}
+</div>
+{% endcall %}
+{% endif %}
+
+{#- ── Snapshots ── -#}
+{% call ui.tabpanel("snapshots", "server", "access", tab_prefix="tab-", panel_prefix="pane-") %}
+<div class="wy-stack">
+{% if ierr %}{{ ui.notice(ierr, "danger", extra='role="alert"') }}{% endif %}
+{% if snapshots_err %}{{ ui.notice("Couldn't load the snapshot list: " ~ snapshots_err ~ " Reload the page to try again.", "warning", extra='role="status"') }}{% endif %}
+{% call ui.card("Snapshots", flush=True) %}
+{% call ui.table([{"label": "Name", "key": "name"}, {"label": "Origin", "key": "origin"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Snapshots") %}
+{% for snap in snapshots %}
+<tr>
+<td data-label="Name" class="wy-mono">{{ snap.name }}</td>
+<td data-label="Origin">{% if snap.auto %}{{ ui.badge("Automatic", dot=False) }} {% endif %}{% if snap.descr %}<span class="wy-muted">{{ snap.descr }}</span>{% elif not snap.auto %}Manual{% endif %}</td>
+<td class="wy-table__actions"><div class="wy-btn-group">{{ ui.button("Restore", size="sm", icon="history", extra='data-wy-open="wy-snapshot-restore" data-wy-name="' ~ (snap.name|e) ~ '" data-wy-action="/servers/' ~ b.id ~ '/snapshot/' ~ (snap.name|e) ~ '/rollback" aria-haspopup="dialog"') }}{{ ui.button("Delete", "danger", size="sm", extra='data-wy-open="wy-snapshot-delete" data-wy-name="' ~ (snap.name|e) ~ '" data-wy-action="/servers/' ~ b.id ~ '/snapshot/' ~ (snap.name|e) ~ '/delete" aria-haspopup="dialog"') }}</div></td>
+</tr>
+{% else %}
+{% if not snapshots_err %}{{ ui.table_empty(3, "No snapshots yet. Take one before a risky change.", icon="camera") }}{% endif %}
+{% endfor %}
+{% endcall %}
+<div class="wy-server__pad">
+<form method="post" action="/servers/{{ b.id }}/snapshot" class="wy-server__form"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ ui.field("name", "Snapshot name", id="snapname", placeholder="before-upgrade", mono=True, autocomplete="off") }}
+{{ ui.button("Take snapshot", "primary", type="submit", icon="camera") }}
+</form>
+<p class="wy-server__note">An instant point-in-time copy on the same host. The server keeps running; restore it any time.</p>
+</div>
+{% endcall %}
+{% call ui.card("Automatic snapshots") %}
+<form method="post" action="/servers/{{ b.id }}/auto-snapshots" id="auto-snapshots-form"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ switch_on("enabled", "Snapshot before a resize, a backup restore or a scheduled restart", checked=b.auto_snapshots, id="wy-autosnap-enabled", help="The newest three are kept; delete them any time. A rebuild or a snapshot restore cannot be undone this way. Saves as soon as you change it.", extra='data-wy-autosubmit') }}
+</form>
+{% endcall %}
+{% call ui.card("Save as custom image") %}
+<div class="wy-server__stack">
+<p class="wy-server__note">Copies this server's disk into a custom image you can create more servers from (Create server, Custom images). The server keeps running; the copy takes a few minutes. Everything on the disk comes along: files, users, SSH keys.</p>
+{% if b.type == 'container' %}
+<p class="wy-server__note">Not available for containers yet.</p>
+{% else %}
+<form method="post" action="/servers/{{ b.id }}/save-image" class="wy-server__form"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ ui.field("name", "Image name", id="imgname", placeholder="my-stack", mono=True, required=True, help=("Lowercase letters, numbers and hyphens." if can_save_image else "Available while the server is running or stopped."), extra=('pattern="[a-z0-9\\-]+" maxlength="32" autocapitalize="none" spellcheck="false"' ~ ('' if can_save_image else ' disabled'))) }}
+{{ ui.button("Save as custom image", type="submit", icon="image", disabled=(not can_save_image)) }}
+</form>
+<p class="wy-server__note">Custom images are listed under <a href="/account#images">Account, Custom images</a>. Up to {{ settings.MAX_PRIVATE_IMAGES }} per account.</p>
+{% endif %}
+</div>
+{% endcall %}
+</div>
+{% endcall %}
+
+{#- ── Backups ── -#}
+{% call ui.tabpanel("backups", "server", "access", tab_prefix="tab-", panel_prefix="pane-") %}
+<div class="wy-stack">
+{% if berr %}{{ ui.notice(berr, "danger", extra='role="alert"') }}{% endif %}
+{% set backup_now %}<form method="post" action="/servers/{{ b.id }}/backups/now"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Back up now", size="sm", type="submit", icon="archive", disabled=b.busy) }}</form>{% endset %}
+{% call ui.card("Backups", actions_html=(backup_now if b.backups_enabled else "")) %}
+<div class="wy-stack">
+<form method="post" action="/servers/{{ b.id }}/backups/toggle"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ switch_on("enabled", "Nightly backups", checked=b.backups_enabled, id="wy-backups-enabled", help="Stored away from the server's own disk, so unlike snapshots they survive losing the host. Seven daily and four weekly copies are kept. Saves as soon as you change it.", extra='data-wy-autosubmit') }}
+</form>
+{% if b.backups_enabled %}
+{% call ui.kv() %}
+{% call ui.kv_row("Last backup") %}{% if b.last_backup_at %}<time datetime="{{ b.last_backup_at.isoformat() }}">{{ when(b.last_backup_at) }}</time>{% else %}The first one runs tonight.{% endif %}{% endcall %}
+{% endcall %}
+{% if backups_err %}{{ ui.notice(backups_err, "warning", extra='role="status"') }}{% endif %}
+{% endif %}
+</div>
+{% endcall %}
+{% if b.backups_enabled %}
+{% call ui.card("Backup history", flush=True) %}
+{% call ui.table([{"label": "Taken", "key": "created"}, {"label": "Size", "key": "size", "num": True}, {"label": "Verified", "key": "verified"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Backups") %}
+{% for bk in backups %}
+<tr>
+<td data-label="Taken" class="wy-mono">{{ bk.created_at[:16].replace('T', ' ') if bk.created_at else '—' }} UTC</td>
+<td data-label="Size" class="wy-table__num wy-mono">{{ bk.size_gb }} GB</td>
+<td data-label="Verified">{% if bk.verified == 'ok' %}{{ ui.badge("Verified", "success") }}{% elif bk.verified == 'failed' %}{{ ui.badge("Failed", "danger") }}{% else %}{{ ui.badge("Not yet") }}{% endif %}</td>
+<td class="wy-table__actions">{{ ui.button("Restore", size="sm", icon="history", extra='data-wy-open="wy-backup-restore-' ~ loop.index ~ '" aria-haspopup="dialog"') }}</td>
+</tr>
+{% else %}
+{{ ui.table_empty(4, ("Backups could not be listed right now." if backups_err else "No backups yet. The first nightly one lands within 24 hours, or take one now."), icon="archive") }}
+{% endfor %}
+{% endcall %}
+{% endcall %}
+{% endif %}
+</div>
+{% endcall %}
+
+{#- ── Activity ── -#}
+{% call ui.tabpanel("activity", "server", "access", tab_prefix="tab-", panel_prefix="pane-") %}
+{% call ui.card("Activity", flush=True) %}
+{% call ui.table([{"label": "When", "key": "when"}, {"label": "Event", "key": "event"}, {"label": "Status", "key": "status"}], caption="Recent activity") %}
+{% for e in events %}
+<tr>
+<td data-label="When">{% if e.created_at %}{{ reltime(e.created_at) }}{% else %}—{% endif %}</td>
+<td data-label="Event" class="wy-mono">{{ e.action }}</td>
+<td data-label="Status">{{ ui.badge(e.status|capitalize, ev_tone.get(e.status, "neutral")) }}</td>
+</tr>
+{% else %}
+{{ ui.table_empty(3, "No activity yet.", icon="activity") }}
+{% endfor %}
+{% endcall %}
+{% endcall %}
+{% endcall %}
+
+{#- ── Dialogs: after the panes, so a hidden pane never hides one ── -#}
+{%- set rebuild_attrs = 'hx-post="/servers/' ~ b.id ~ '/rebuild" hx-target="#controls" hx-swap="none" data-wy-close-on-done' %}
+{%- set destroy_attrs = 'hx-post="/servers/' ~ b.id ~ '/destroy" hx-target="#controls" hx-swap="none" data-wy-close-on-done data-wy-redirect-on-success="/"' %}
+{{ ui.confirm_dialog("wy-rebuild", "Rebuild " ~ b.label, "Everything on the disk is wiped and the image is installed fresh. The name, private IP and hostname stay the same.", "/servers/" ~ b.id ~ "/rebuild", confirm_label="Rebuild", form_extra=rebuild_attrs) }}
+{{ ui.confirm_dialog("wy-delete", "Delete " ~ b.label, "This erases the server and its disk, including its snapshots. It cannot be undone.", "/servers/" ~ b.id ~ "/destroy", confirm_label="Delete server", type_name=b.label, form_extra=destroy_attrs) }}
+{% if snapshots %}
+{% call confirm_box("wy-snapshot-restore", "Restore snapshot", "/servers/" ~ b.id ~ "/snapshot/" ~ snapshots[0].name ~ "/rollback", "Restore") %}
+<p>Restore {{ b.label }} to <b class="wy-mono" data-wy-confirm-label>{{ snapshots[0].name }}</b>? Changes made since then are lost and the server reboots.</p>
+{% endcall %}
+{% call confirm_box("wy-snapshot-delete", "Delete snapshot", "/servers/" ~ b.id ~ "/snapshot/" ~ snapshots[0].name ~ "/delete", "Delete snapshot") %}
+<p>Delete <b class="wy-mono" data-wy-confirm-label>{{ snapshots[0].name }}</b>? The server keeps running.</p>
+{% endcall %}
+{% endif %}
+{% for p in b.ports if p.source != 'system' %}
+{% call confirm_box("wy-port-remove-" ~ p.id, "Remove port forward", "/servers/" ~ b.id ~ "/ports/delete", "Remove", hidden=[("mapping_id", p.id)]) %}
+<p>Close <span class="wy-mono">{{ p.protocol|upper }} {{ p.port }}</span> at <span class="wy-mono">{{ p.endpoint }}</span>? Connections to it stop within about 30 seconds.</p>
+{% endcall %}
+{% endfor %}
+{% for d in b.domains %}
+{% call confirm_box("wy-domain-remove-" ~ loop.index, "Remove domain", "/servers/" ~ b.id ~ "/domains/delete", "Remove", hidden=[("hostname", d.hostname)]) %}
+<p>Remove <span class="wy-mono">{{ d.hostname }}</span>? It stops resolving to this server; the DNS record at your registrar stays as it is.</p>
+{% endcall %}
+{% endfor %}
+{% for bk in backups %}
+{% call confirm_box("wy-backup-restore-" ~ loop.index, "Restore from backup", "/servers/" ~ b.id ~ "/backups/restore", "Restore", hidden=[("volid", bk.id)]) %}
+<p>Replace the current disk of {{ b.label }} with the backup taken <span class="wy-mono">{{ bk.created_at[:16].replace('T', ' ') if bk.created_at else '—' }} UTC</span>? Changes made since then are lost and the server reboots.</p>
+{% endcall %}
+{% endfor %}
+</div>
+
+<script src="{{ asset('wycharts.js') }}"></script>
+<script nonce="{{ csp_nonce(request) }}">
   (function(){
-    var tabs = Array.from(document.querySelectorAll('.tabs [role=tab]'));
-    function show(id, push){
-      tabs.forEach(function(t){
-        var on = t.dataset.tab === id;
-        t.setAttribute('aria-selected', on);
-        var pane = document.getElementById('pane-' + t.dataset.tab);
-        if(pane) pane.hidden = !on;
-      });
-      if(push) history.replaceState(null, '', '#' + id);
+    // charts: lazy-init on the first visit to the tab (hidden panes render at zero width);
+    // wy.js fires wy:tabshow for clicks, arrow keys, the initial #hash and hashchange
+    var done = {};
+    function init(tab){
+      if(done[tab]) return;
+      if(tab === 'metrics'){ done[tab] = true; wyMetrics(document.getElementById('metrics')); }
+      else if(tab === 'monitoring' && document.getElementById('monitor')){ done[tab] = true; wyMonitor(document.getElementById('monitor')); }
     }
-    tabs.forEach(function(t){
-      t.addEventListener('click', function(){ show(t.dataset.tab, true); });
-      t.addEventListener('keydown', function(e){
-        if(e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-        var i = tabs.indexOf(t), n = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
-        n.focus(); show(n.dataset.tab, true);
-      });
-    });
-    var init = location.hash.slice(1);
-    {% if derr %}init = 'domains';{% endif %}
-    {% if merr %}init = 'monitoring';{% endif %}
-    if(!tabs.some(function(t){ return t.dataset.tab === init; })) init = 'access';
-    show(init, false);
-  })();
-
-  // metrics charts: lazy-init on first visit to the tab (hidden panes render at zero width)
-  (function(){
-    var done = false;
-    function init(){ if(done) return; done = true; wyMetrics(document.getElementById('metrics')); }
-    document.getElementById('tab-metrics').addEventListener('click', init);
-    if(location.hash === '#metrics') init();
-  })();
-
-  // monitoring charts: lazy-init only when a monitor exists (element present)
-  (function(){
-    var el = document.getElementById('monitor');
-    if(!el) return;
-    var done = false;
-    function init(){ if(done) return; done = true; wyMonitor(el); }
-    var tab = document.getElementById('tab-monitoring');
-    if(tab) tab.addEventListener('click', init);
-    if(location.hash === '#monitoring') init();
-  })();
-
-  // nightly restart: show the UTC time in the viewer's local time
-  (function(){
-    var out = document.getElementById('restart-local');
-    if(!out) return;
-    var t = document.querySelector('#restart-form input[type=time]');
-    function upd(){
-      var m = /^(\d\d):(\d\d)$/.exec(t.value);
-      if(!m){ out.textContent = ''; return; }
-      var d = new Date(); d.setUTCHours(+m[1], +m[2], 0, 0);
-      out.textContent = '= ' + d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' your time';
+    var tabs = document.querySelector('[data-wy-tabs="server"]');
+    if(tabs){
+      tabs.addEventListener('wy:tabshow', function(e){ init(e.detail.tab); });
+      tabs.addEventListener('click', function(e){ var t = e.target.closest('[role="tab"]'); if(t) init(t.dataset.tab); });
     }
-    t.addEventListener('input', upd); upd();
-  })();
 
-  // "still installing" hint: count down the estimated install window, hide when it elapses
-  (function(){
-    const note = document.querySelector('.install-note');
-    if(!note) return;
-    let secs = parseInt(note.dataset.secs, 10) || 0;
-    const minEl = note.querySelector('.install-min');
-    const t = setInterval(() => {
-      secs -= 1;
-      if(secs <= 0){ note.style.display = 'none'; clearInterval(t); return; }
-      if(minEl) minEl.textContent = Math.ceil(secs / 60);
-    }, 1000);
+    // nightly restart: show the UTC time in the viewer's local time
+    var out = document.getElementById('restart-local'), at = document.querySelector('#restart-form input[type=time]');
+    if(out && at){
+      var local = function(){
+        var m = /^(\d\d):(\d\d)$/.exec(at.value);
+        if(!m){ out.textContent = ''; return; }
+        var d = new Date(); d.setUTCHours(+m[1], +m[2], 0, 0);
+        out.textContent = '= ' + d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) + ' your time';
+      };
+      at.addEventListener('input', local); local();
+    }
+
+    // "still installing" hint: count down the estimated install window, hide when it elapses
+    var note = document.querySelector('[data-install-secs]');
+    if(note){
+      var secs = parseInt(note.getAttribute('data-install-secs'), 10) || 0, minEl = note.querySelector('[data-install-min]');
+      var timer = setInterval(function(){
+        secs -= 1;
+        if(secs <= 0){ note.hidden = true; clearInterval(timer); return; }
+        if(minEl) minEl.textContent = Math.ceil(secs / 60);
+      }, 1000);
+    }
   })();
 </script>
 {% endblock %}

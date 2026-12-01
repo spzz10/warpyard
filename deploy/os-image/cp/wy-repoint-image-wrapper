@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Forced command for the hypervisor's wy-refresh SSH key (see install-cp.sh): the only thing that
+# key may run is `wy-repoint-image <slug> <vmid>`.
+set -euo pipefail
+cmd="${SSH_ORIGINAL_COMMAND:-}"
+if [[ "$cmd" =~ ^wy-repoint-image\ ([a-z0-9.-]+)\ ([0-9]+)$ ]]; then
+  exec /usr/local/bin/wy-repoint-image "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+fi
+echo "refused: '$cmd'" >&2
+exit 1

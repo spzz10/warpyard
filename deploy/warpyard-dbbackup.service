@@ -1,0 +1,19 @@
+[Unit]
+Description=Warpyard control-plane Postgres logical backup (pg_dump)
+Documentation=file:/opt/warpyard/docs/BACKUPS.md
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+User=warpyard
+Group=warpyard
+WorkingDirectory=/opt/warpyard
+# "+" = run as root: make sure the destination exists and belongs to the backup user
+ExecStartPre=+/usr/bin/install -d -o warpyard -g warpyard -m 700 /var/backups/warpyard
+ExecStart=/opt/warpyard/deploy/warpyard-dbbackup.sh
+# a long-stalled dump is a failure, not a hang
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

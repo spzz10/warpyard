@@ -34,9 +34,19 @@ Destroy and rebuild are irreversible (they wipe the disk); confirm with the user
 Nightly off-host backups are an opt-in per server (set_backups); restore_backup replaces
 the server's current disk with a restore point and is destructive — confirm first.
 Snapshots are instant local restore points (create/rollback/delete); rollback is destructive
-too. get_metrics shows CPU/memory/network history; enable_monitoring adds uptime checks with
+too. save_server_image turns a VM into a private image (list_images shows it as `private`)
+to create more servers from. Before a resize, restore or scheduled restart the platform takes an
+automatic safety snapshot (listed with auto=true; newest 3 kept; set_auto_snapshots opts out).
+get_metrics shows CPU/memory/network history as the host sees it; get_server_stats shows
+what the server reports about itself (real memory use, disk space) once its stats add-on is
+set up; enable_monitoring adds uptime checks with
 email alerts (via PoppaPing). Per-server settings: set_restart_schedule (nightly reboot,
-player-aware on game servers) and set_share (list it on the members-only board)."""
+player-aware on game servers), set_autosleep (power off after N idle days, wake on the first
+web visit — status "sleeping"; server_action start wakes it too), set_delete_protection (a
+lock: destroy and rebuild are refused while a server's `protected` is true; never turn it off
+unless the user asks).
+enable_ai_key mints a personal key for the platform's OpenAI-compatible AI endpoint
+(platform GPU, best-effort, rate-limited) — works from servers or the user's own machine."""
 
 
 class WarpyardTokenVerifier(TokenVerifier):
@@ -100,6 +110,47 @@ def whoami() -> dict:
 
 
 @mcp.tool()
+def get_ai_key() -> dict:
+    """The account's API key for Warpyard's shared AI endpoint (an OpenAI-compatible /v1
+    API on platform GPU hardware, best-effort). Returns the key, endpoint URL, model
+    names and usage — or enabled:false if the account hasn't enabled it yet."""
+    return _run(service.get_ai_key, with_usage=True)
+
+
+@mcp.tool()
+def enable_ai_key() -> dict:
+    """Enable the shared AI endpoint for this account: mints a personal API key (rate-limited;
+    works from any server or the user's own machine). Idempotent — returns the existing key
+    if one is already active."""
+    return _run(service.enable_ai_key)
+
+
+@mcp.tool()
+def rotate_ai_key() -> dict:
+    """Replace the account's AI key with a fresh one. The old key stops working — anything
+    using it must be updated. Confirm with the user first."""
+    return _run(service.rotate_ai_key)
+
+
+@mcp.tool()
+def disable_ai_key() -> dict:
+    """Revoke the account's AI key entirely. Anything using it stops working immediately.
+    Confirm with the user first."""
+    return _run(service.disable_ai_key)
+
+
+@mcp.tool()
+def get_account_activity(limit: int = 50, kind: str = "all") -> list[dict] | dict:
+    """The user's own recent account activity, newest first: sign-ins (with the address they
+    came from), failed sign-ins, password and two-factor changes, API and SSH keys created or
+    removed, servers and sites created, changed and deleted. `kind`: "signins" for sign-in and
+    credential events only, "other" for the rest, "all" for both. `limit` up to 200. Use it to
+    answer "what happened on my account" or to check for sign-ins the user does not recognise.
+    Answers 404 when the platform has not enabled the activity log."""
+    return _run(service.account_activity, limit, kind)
+
+
+@mcp.tool()
 def list_plans() -> list[dict]:
     """List the server sizes (plans) that can be created, with their specs."""
     with SessionLocal() as db:
@@ -109,17 +160,41 @@ def list_plans() -> list[dict]:
 
 @mcp.tool()
 def list_images() -> list[dict]:
-    """List the operating-system images a server can be created from."""
+    """List the images a server can be created from. `virt` says what each builds:
+    "qemu" = a full VM, "lxc" = a lightweight container (starts in seconds, tiny memory
+    footprint, shares the host kernel — pick a VM for the strongest isolation). Entries with
+    `private: true` / `owner: "you"` are the user's own saved images (see save_server_image);
+    their `status` is building → active (usable) or error, and `min_disk_gb` is the plan disk
+    they need."""
     with SessionLocal() as db:
-        _user(db)
-        return service.list_images(db)
+        return service.list_images(db, _user(db))
 
 
 @mcp.tool()
-def list_servers() -> list[dict]:
-    """List the user's current servers with status, specs, public URL and SSH command."""
+def save_server_image(server_id: int, name: str) -> dict:
+    """Save a server's disk as a PRIVATE image the user can create new servers from (VMs only,
+    server must be running or stopped; it keeps running). `name` is a lowercase label (≤ 32
+    chars). Asynchronous: returns the image with status "building" — poll list_images until it
+    is "active", then pass its slug to create_server with a plan whose disk is at least
+    `min_disk_gb`. The copy carries everything on the disk (files, users, SSH keys). Limited
+    per account; delete_image frees a slot."""
+    return _run(service.save_server_image, server_id, name)
+
+
+@mcp.tool()
+def delete_image(slug: str) -> dict:
+    """Delete one of the user's saved images by slug (see list_images). Refused while a server
+    built from it still exists. Confirm with the user first — the saved disk copy is gone."""
+    return _run(service.delete_image, slug)
+
+
+@mcp.tool()
+def list_servers(tag: str | None = None) -> list[dict]:
+    """List the user's current servers with status, specs, public URL and SSH command, plus
+    the user's own `notes` and `tags` on each. Pass `tag` to get only the servers carrying
+    that tag (for example "prod")."""
     with SessionLocal() as db:
-        return service.list_servers(db, _user(db))
+        return service.list_servers(db, _user(db), tag=tag)
 
 
 @mcp.tool()
@@ -130,7 +205,12 @@ def get_server(server_id: int) -> dict:
 
 @mcp.tool()
 def create_server(
-    name: str, plan: str, image: str, tls_passthrough: bool | None = None, encrypted: bool = False
+    name: str,
+    plan: str,
+    image: str,
+    tls_passthrough: bool | None = None,
+    encrypted: bool = False,
+    user_data: str | None = None,
 ) -> dict:
     """Create a new server. `name` is a lowercase DNS label (becomes the server’s public hostname, <name>.<base domain>);
     `plan` and `image` are slugs from list_plans / list_images. SSH keys on the account are
@@ -139,9 +219,25 @@ def create_server(
 
     `tls_passthrough` (default: on for os/app images, off for games): the VM terminates its own
     HTTPS so the edge never sees plaintext; each uses one Let's Encrypt cert (50 new/week limit
-    across the platform). `encrypted` (default off): store the disk encrypted at rest — adds
-    ~1 min to creation (full clone). Returns the new server."""
-    return _run(service.create_server, name, plan, image, tls_passthrough=tls_passthrough, encrypted=encrypted)
+    across the platform). Container (lxc) images don't support it — leave it unset for them
+    (the edge terminates HTTPS instead). `encrypted` (default off): store the disk encrypted
+    at rest — adds ~1 min to VM creation (full clone; containers pay no extra time).
+
+    `user_data` (optional, VM images only — not lxc): a cloud-init cloud-config applied on
+    first boot and again on rebuild. It MUST be a `#cloud-config` YAML mapping (e.g. keys
+    `packages`, `package_update`, `runcmd`, `bootcmd`, `write_files`, `timezone`), max 32 KiB.
+    The platform owns `hostname`, `fqdn`, `manage_etc_hosts`, `users`, `user`,
+    `ssh_authorized_keys` and `disable_root` — a document setting any of them is rejected
+    (add SSH keys with add_ssh_key instead). Returns the new server."""
+    return _run(
+        service.create_server,
+        name,
+        plan,
+        image,
+        tls_passthrough=tls_passthrough,
+        encrypted=encrypted,
+        user_data=user_data,
+    )
 
 
 @mcp.tool()
@@ -191,6 +287,98 @@ def remove_domain(server_id: int, hostname: str) -> dict:
 
 
 @mcp.tool()
+def set_port_access(server_id: int, mapping_id: int, allow_from: list[str]) -> dict:
+    """Firewall one of a server's public ports: only the given IPv4 addresses or ranges
+    (e.g. ["203.0.113.7", "198.51.100.0/24"]) may connect. An empty list opens it to anyone
+    again. `mapping_id` is a port's `id` from list_ports — the SSH forward is one of them, so
+    this is how to limit SSH to known addresses. Takes effect in about 30 seconds."""
+    return _run(service.set_port_access, server_id, mapping_id, allow_from)
+
+
+@mcp.tool()
+def list_sites() -> list[dict]:
+    """List the account's static sites: websites served by Warpyard with no server behind them."""
+    return _run(service.list_sites)
+
+
+@mcp.tool()
+def publish_site(name: str, files: dict[str, str]) -> dict:
+    """Publish a static website at https://<name>.<base domain> without creating a server.
+    `files` maps each path to its text content and must include index.html, e.g.
+    {"index.html": "<!doctype html>…", "css/site.css": "…"}. Calling it again with the same
+    name replaces the whole site. Live in about 30 seconds. Prefer this over a server for any
+    site that is only HTML, CSS and JavaScript."""
+    return _run(service.publish_site, name, files=files)
+
+
+@mcp.tool()
+def list_site_versions(name: str) -> list[dict] | dict:
+    """List a static site's earlier versions, newest first: each publish_site that changed the
+    content keeps the version it replaced (the last 3). The current version is not listed.
+    Answers 404 when the platform has not enabled site history."""
+    return _run(service.list_site_versions, name)
+
+
+@mcp.tool()
+def rollback_site(name: str, version_id: int) -> dict:
+    """Make an earlier version of a static site (an id from list_site_versions) current again,
+    for example to undo a bad publish. The version that was live takes its place in the
+    history, so this can be undone the same way. Live in about 30 seconds."""
+    return _run(service.rollback_site, name, version_id)
+
+
+@mcp.tool()
+def delete_site(name: str) -> dict:
+    """Delete a static site and free its name."""
+    return _run(service.delete_site, name)
+
+
+@mcp.tool()
+def list_tunnels() -> list[dict]:
+    """List the account's tunnels. A tunnel is a public https://<name>.<base domain> address
+    for a port on the user's own computer; each entry carries the ssh command that attaches it."""
+    return _run(service.list_tunnels)
+
+
+@mcp.tool()
+def create_tunnel(name: str) -> dict:
+    """Create a tunnel called `name` (becomes https://<name>.<base domain>). Returns the ssh
+    command the user runs on their own computer — replace 3000 with their app's local port.
+    The address works only while that command is running. Needs an SSH key on the account."""
+    return _run(service.create_tunnel, name)
+
+
+@mcp.tool()
+def delete_tunnel(tunnel_id: int) -> dict:
+    """Delete a tunnel and free its name."""
+    return _run(service.delete_tunnel, tunnel_id)
+
+
+@mcp.tool()
+def list_ports(server_id: int) -> list[dict]:
+    """List a server's public port forwards (raw TCP/UDP through the edge). Includes the
+    built-in ones (SSH, game ports — source 'system', not removable) and any extra ports the
+    owner opened (source 'user'). Each row shows the public endpoint players/clients connect to."""
+    return _run(service.list_ports, server_id)
+
+
+@mcp.tool()
+def open_port(server_id: int, protocol: str, port: int) -> dict:
+    """Publish an extra TCP or UDP port a server listens on (e.g. a Minecraft voice-chat mod on
+    udp 24454, RCON, a second service). A public edge port is allocated automatically and returned
+    as `endpoint` — that's the address to connect to; it goes live within ~30 seconds. `port` is
+    the port the server listens on. Limited per server; ports 22/25 are managed/blocked."""
+    return _run(service.open_port, server_id, protocol, port)
+
+
+@mcp.tool()
+def close_port(server_id: int, mapping_id: int) -> dict:
+    """Close a user-opened port forward by its id (see list_ports). Built-in system forwards
+    (SSH, image game ports) can't be closed."""
+    return _run(service.close_port, server_id, mapping_id)
+
+
+@mcp.tool()
 def list_backups(server_id: int) -> list[dict]:
     """List a server's off-host backups (restore points), newest first. Each has an id (pass
     to restore_backup), created_at, size and verification state."""
@@ -221,7 +409,9 @@ def restore_backup(server_id: int, backup_id: str) -> dict:
 
 @mcp.tool()
 def list_snapshots(server_id: int) -> list[dict]:
-    """List a server's snapshots (instant local restore points on the host)."""
+    """List a server's snapshots (instant local restore points on the host). Entries with
+    auto=true are the platform's automatic pre-action safety snapshots (wy-auto-*); they can
+    be rolled back to or deleted like any other."""
     return _run(service.list_snapshots, server_id)
 
 
@@ -254,10 +444,53 @@ def set_restart_schedule(server_id: int, enabled: bool, at: str | None = None) -
 
 
 @mcp.tool()
-def set_share(server_id: int, enabled: bool, note: str | None = None) -> dict:
-    """Show or hide the server on the members-only share board (visible to other Warpyard
-    members while the server is running). `note` is an optional short description."""
-    return _run(service.set_share, server_id, enabled, note)
+def set_auto_snapshots(server_id: int, enabled: bool) -> dict:
+    """Turn the automatic safety snapshot on or off for a server (on by default). When on,
+    a disk-only snapshot is taken before every resize, backup restore and scheduled nightly
+    restart, and only the newest 3 automatic ones are kept. Rebuild never snapshots (the
+    guest is recreated) and rollback can't (a newer snapshot would block it on ZFS)."""
+    return _run(service.set_auto_snapshots, server_id, enabled)
+
+
+@mcp.tool()
+def set_server_metadata(server_id: int, notes: str | None = None, tags: list[str] | None = None) -> dict:
+    """Set a server's notes (free text, up to 2000 characters) and/or tags (up to 8; lowercase
+    letters, digits and hyphens, up to 24 each). They are the user's own labels: use them to
+    record what a server is for and to find it again with list_servers(tag=...). Leave an
+    argument out to keep it as it is; "" or [] clears it. Answers 404 when the platform has
+    not enabled notes and tags."""
+    return _run(service.set_metadata, server_id, notes=notes, tags=tags)
+
+
+@mcp.tool()
+def set_delete_protection(server_id: int, enabled: bool) -> dict:
+    """Lock a server against being wiped: while delete protection is on, server_action destroy
+    and rebuild are refused (here, in the REST API and in the dashboard) until it is turned off
+    again. Use it on servers that hold data the user would not want to lose. Turning it OFF
+    removes a safeguard the user put there — only do that when the user asks for it in so many
+    words. Answers 404 when the platform has not enabled the feature (unlocking still works)."""
+    return _run(service.set_protection, server_id, enabled)
+
+
+@mcp.tool()
+def set_autosleep(server_id: int, days: int) -> dict:
+    """Scale-to-zero: power a server off after `days` (1-30) days with no real traffic or CPU,
+    and wake it automatically on the first visit to its web address (visitors see a "waking
+    up" page for about a minute). `days` = 0 turns it off. A sleeping server shows status
+    "sleeping" (never confused with one the user stopped); server_action start wakes it now.
+    Raw TCP/UDP ports (SSH, game ports) can't wake it — only web visits do. Game servers with
+    players online are never put to sleep."""
+    return _run(service.set_autosleep, server_id, days)
+
+
+@mcp.tool()
+def set_previews(server_id: int, enabled: bool) -> dict:
+    """Enable/disable branch-preview URLs for a push-to-deploy server: git push any non-main
+    branch → it serves at https://<branch>--<label>.example.com (delete the branch to tear
+    it down; 10 max). The server needs push-to-deploy v2 first — new web servers have it;
+    older ones run the updater shown on the dashboard's Add-ons tab. Not available on gated
+    servers (a preview would bypass the gate)."""
+    return _run(service.set_previews, server_id, enabled)
 
 
 @mcp.tool()
@@ -289,9 +522,18 @@ def get_metrics(server_id: int, timeframe: str = "hour") -> dict:
 
 
 @mcp.tool()
+def get_server_stats(server_id: int, timeframe: str = "hour") -> dict:
+    """What a server reports about itself: memory really in use (cache not counted), how full
+    each disk is, load, and their history (`timeframe`: hour, day, week). Needs the stats
+    add-on on the server; while `agent.installed` is false, run `setup_command` once from a
+    machine that has SSH access to it. The owner gets an email when a disk passes 90%."""
+    return _run(service.guest_stats, server_id, timeframe)
+
+
+@mcp.tool()
 def set_private_network(enabled: bool) -> dict:
-    """Let the user's OWN servers reach each other over the private network (other accounts
-    can never reach them either way). Applies to all their servers immediately."""
+    """Let the user's own servers reach each other over the private network. Applies to all
+    their servers immediately."""
     return _run(service.set_private_network, enabled)
 
 

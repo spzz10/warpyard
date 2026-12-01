@@ -23,7 +23,7 @@ def test_member_invite_slots(client, db, seeded):
     assert db.query(Invite).filter_by(created_by=user.id).count() == 2
     # the account page renders the open invites
     page = client.get("/account").text
-    assert "Invite a friend" in page and "/join/" in page
+    assert "Invites</h2>" in page and "/join/" in page
 
 
 def test_admin_invites_unlimited(client, db, seeded):
@@ -91,7 +91,7 @@ def test_monitor_create_http_and_delete(client, db, seeded, monkeypatch):
     assert calls["type_"] == "http" and calls["url"] == "https://mon1.warpyard.test"
     assert calls["alert_channel_ids"] == ["chan-1"]  # owner's email attached for alerting
     page = client.get(f"/servers/{i.id}").text
-    assert "Monitored by PoppaPing" in page
+    assert "Monitoring on" in page and "powered by PoppaPing" in page
     client.post(f"/servers/{i.id}/monitor/delete")
     db.refresh(i)
     assert i.poppaping_monitor_id is None and calls["deleted"] == "mon-uuid-1"

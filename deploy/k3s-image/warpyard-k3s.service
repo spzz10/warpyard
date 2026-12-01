@@ -1,0 +1,16 @@
+[Unit]
+Description=Warpyard k3s first-boot install
+# NOT After=cloud-final.service — that's ordered after multi-user.target, so it would form
+# an ordering cycle and systemd would silently drop this job. cloud-init.service (the network
+# stage that sets the hostname we bake into the TLS SANs) runs before network-online.target.
+After=network-online.target cloud-init.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=0
+ExecStart=/usr/local/bin/warpyard-k3s-install
+
+[Install]
+WantedBy=multi-user.target

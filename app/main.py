@@ -1,19 +1,22 @@
+import logging
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.config import get_settings, session_secret
+from app.config import SESSION_COOKIE, get_settings, session_secret
 from app.console import router as console_router
+from app.csrf import CSRFProtect
 from app.gate import router as gate_router
 from app.mcp_server import mcp, mcp_app
 from app.oauth import router as oauth_router
 from app.routes.api_v1 import router as api_v1_router
+from app.routes.design import router as design_router
 from app.routes.edge import router as edge_router
-from app.routes.instances import router as instances_router
 from app.web import router as web_router
 
 _STATIC = Path(__file__).parent / "static"
@@ -29,7 +32,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Warpyard",
-    description=f"Community VM leasing — control plane API. Instances get <label>.{_settings.BASE_DOMAIN} out of the box.",
+    description=f"Warpyard control plane API. Instances get <label>.{_settings.BASE_DOMAIN} out of the box.",
     version="0.1.0",
     lifespan=lifespan,
     docs_url=None,  # the auto Swagger UI exposes internal routes; we ship a curated /docs page instead
@@ -40,19 +43,33 @@ app = FastAPI(
 # per-process secret is fine for dev (just logs everyone out on restart).
 # https_only: the cookie is Secure — sessions only work over HTTPS (the public dashboard URL);
 # plain-HTTP LAN access to :8000 still renders pages but won't hold a login.
+# The name carries the `__Host-` prefix: browsers only accept it Secure, Path=/ and without a
+# Domain — exactly what Starlette sets — so a tenant site on <label>.BASE_DOMAIN can't plant or
+# overwrite a dashboard session (cookie tossing). SameSite stays Lax: Strict would drop the
+# cookie on the OAuth top-level redirect from AI clients, and Lax buys nothing against same-site
+# tenants anyway — that's CSRFProtect's job. CSRFProtect is added FIRST so it sits inside the
+# session middleware (add_middleware wraps outward) and can read the decoded session.
+app.add_middleware(CSRFProtect)
 app.add_middleware(
     SessionMiddleware,
     secret_key=session_secret(),
+    session_cookie=SESSION_COOKIE,
     https_only=True,
 )
-app.include_router(instances_router)
 app.include_router(edge_router)
 app.include_router(web_router)
 app.include_router(console_router)
 app.include_router(api_v1_router)
 app.include_router(oauth_router)
 app.include_router(gate_router)
+app.include_router(design_router)
 app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
+# The web-image deploy assets (post-receive hook, Caddyfile, updater), served so existing
+# servers can self-update to the current image behavior with one curl | bash — single
+# source of truth: the same files the golden-image build bakes in.
+_DEPLOY_ASSETS = Path(__file__).parent.parent / "deploy" / "web-image"
+if _DEPLOY_ASSETS.is_dir():  # absent in stripped installs; the mount is optional
+    app.mount("/updates", StaticFiles(directory=str(_DEPLOY_ASSETS)), name="updates")
 
 
 @app.get("/healthz", tags=["meta"])
@@ -65,39 +82,69 @@ def healthz():
 # that case instead of a raw JSON error. Pure-ASGI (not BaseHTTPMiddleware) so it never buffers
 # the MCP SSE stream — it only short-circuits a browser navigation and passes everything else
 # through untouched.
-_MCP_LANDING = """<!doctype html><meta charset="utf-8"><title>Warpyard MCP</title>
+_MCP_LANDING = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>MCP server — Warpyard</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 <style>
- body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0c10;color:#e7eaf0;
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;
-  background-image:radial-gradient(900px 340px at 50% -140px,rgba(106,125,255,.10),transparent 70%)}
- .card{max-width:480px;padding:2.4rem;text-align:center}
- .mark{width:46px;height:46px;border-radius:12px;margin:0 auto 1.1rem;display:grid;place-items:center;
-  background:linear-gradient(150deg,#8a99ff,#4c5bf0);box-shadow:0 10px 30px -10px #6a7dff}
- .mark svg{width:26px;height:26px}
- h1{font-size:1.4rem;font-weight:600;margin:0 0 .5rem}
- p{color:#97a1b2;line-height:1.6;margin:0 0 1rem}
- code{font-family:ui-monospace,Menlo,monospace;background:#161922;border:1px solid #2b313c;color:#93a2ff;
-  padding:.55rem .7rem;border-radius:8px;display:block;word-break:break-all;margin:0 0 1.3rem}
- .btns{display:flex;gap:.6rem;justify-content:center;flex-wrap:wrap}
- a.btn{text-decoration:none;font-weight:600;font-size:.9rem;padding:.6rem 1.1rem;border-radius:9px}
- a.pri{background:linear-gradient(180deg,#7c8bff,#5a6dff);color:#fff}
- a.gho{border:1px solid #2b313c;color:#e7eaf0}
- small{color:#616a79;display:block;margin-top:1.4rem;line-height:1.5}
-</style>
-<div class="card">
-  <div class="mark"><svg viewBox="0 0 24 24"><path d="M4.5 8 8 17 12 5 16 17 19.5 8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-  <h1>This is an MCP endpoint</h1>
-  <p>You've reached Warpyard's MCP server. It's not meant to be opened in a browser — add this URL
-     to Claude or Cursor and your AI can manage your servers.</p>
-  <code>__MCP_URL__/mcp</code>
-  <div class="btns">
-    <a class="btn pri" href="__PUBLIC_URL__/docs">How to connect</a>
-    <a class="btn gho" href="__PUBLIC_URL__/account">Your account</a>
-  </div>
-  <small>Seeing a login error? That's expected — a browser can't authenticate here.
-    Your AI client does the sign-in for you.</small>
-</div>"""
+/* wy:tokens */
+/* generated by scripts/sync_inline_css.py from app/static/css/tokens.css: edit that file, then run the script */
+:root{--wy-neutral-0:#ffffff;--wy-neutral-50:#f7f8fa;--wy-neutral-100:#eff1f4;--wy-neutral-200:#e2e5ea;--wy-neutral-300:#cbd0d8;--wy-neutral-400:#9aa3b0;--wy-neutral-500:#6b7583;--wy-neutral-600:#525b68;--wy-neutral-700:#353a47;--wy-neutral-800:#1f222b;--wy-neutral-900:#13151b;--wy-neutral-950:#0a0b0f;--wy-accent-50:#f0efff;--wy-accent-100:#e3e1ff;--wy-accent-200:#cbc8ff;--wy-accent-300:#b1adff;--wy-accent-400:#918cff;--wy-accent-500:#7268f5;--wy-accent-600:#5b50e0;--wy-accent-700:#4a41bd;--wy-accent-800:#393294;--wy-accent-900:#272365;--wy-color-scheme:dark;--wy-bg:var(--wy-neutral-950);--wy-surface:var(--wy-neutral-900);--wy-surface-raised:var(--wy-neutral-800);--wy-surface-sunken:var(--wy-neutral-950);--wy-border:var(--wy-neutral-800);--wy-border-strong:var(--wy-neutral-700);--wy-border-control:var(--wy-neutral-500);--wy-text:var(--wy-neutral-50);--wy-text-muted:var(--wy-neutral-400);--wy-text-disabled:var(--wy-neutral-600);--wy-text-on-accent:var(--wy-neutral-900);--wy-accent:var(--wy-accent-400);--wy-accent-hover:var(--wy-accent-300);--wy-accent-subtle:#1d1b3c;--wy-accent-border:var(--wy-accent-500);--wy-focus:var(--wy-accent-400);--wy-success-bg:#12301f;--wy-success-fg:#3ecf8e;--wy-success-border:#1f5a39;--wy-warning-bg:#33270c;--wy-warning-fg:#e2b04a;--wy-warning-border:#6a5220;--wy-danger-bg:#3a1717;--wy-danger-fg:#f4736e;--wy-danger-border:#7a2b2b;--wy-info-bg:#1d1b3c;--wy-info-fg:var(--wy-accent-300);--wy-info-border:var(--wy-accent-800);--wy-neutral-bg:var(--wy-neutral-800);--wy-neutral-fg:var(--wy-neutral-300);--wy-neutral-border:var(--wy-neutral-700);--wy-danger:#db332f;--wy-danger-hover:#b72320;--wy-chart-1:var(--wy-accent-400);--wy-chart-2:var(--wy-neutral-400);--wy-chart-grid:var(--wy-neutral-800);--wy-kind:var(--wy-accent-400);--wy-kind-server:var(--wy-accent-400);--wy-kind-container:#4cc9f0;--wy-kind-app:#f472b6;--wy-kind-game:#fb923c;--wy-kind-site:#2dd4bf;--wy-shadow:0 8px 24px -4px rgb(0 0 0 / 0.6),0 0 0 1px var(--wy-border);--wy-overlay:rgb(0 0 0 / 0.6);--wy-font-sans:"Inter Variable",Inter,ui-sans-serif,system-ui,sans-serif;--wy-font-mono:"JetBrains Mono Variable","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;--wy-text-xs:0.75rem;--wy-text-sm:0.8125rem;--wy-text-md:0.875rem;--wy-text-lg:1rem;--wy-text-xl:1.25rem;--wy-text-2xl:1.5rem;--wy-text-3xl:2rem;--wy-leading-tight:1.25;--wy-leading:1.5;--wy-weight-normal:400;--wy-weight-medium:500;--wy-weight-semibold:600;--wy-space-1:4px;--wy-space-2:8px;--wy-space-3:12px;--wy-space-4:16px;--wy-space-6:24px;--wy-space-8:32px;--wy-space-12:48px;--wy-space-16:64px;--wy-radius-sm:6px;--wy-radius-md:8px;--wy-radius-lg:12px;--wy-radius-pill:999px;--wy-content-max:1280px;--wy-sidebar:240px;--wy-sidebar-rail:56px;--wy-topbar:48px;--wy-motion-fast:120ms;--wy-motion:180ms;--wy-ease:cubic-bezier(0.2,0,0,1)}
+@media (prefers-reduced-motion:reduce){:root{--wy-motion-fast:0ms;--wy-motion:0ms}}
+body.wy-root{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:var(--wy-space-6) var(--wy-space-4);background:var(--wy-bg);color:var(--wy-text);font-family:var(--wy-font-sans);font-size:var(--wy-text-md);font-weight:var(--wy-weight-normal);line-height:var(--wy-leading);color-scheme:var(--wy-color-scheme);-webkit-font-smoothing:antialiased}
+.wy-root *,.wy-root *::before,.wy-root *::after{box-sizing:border-box}
+.wy-root a{color:var(--wy-accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.wy-root a:hover{color:var(--wy-accent-hover)}
+.wy-root a:focus-visible,.wy-root .wy-btn:focus-visible{outline:2px solid var(--wy-focus);outline-offset:2px;border-radius:var(--wy-radius-sm)}
+.wy-page{display:flex;flex-direction:column;gap:var(--wy-space-4);width:100%;max-width:calc(var(--wy-space-16) * 7.5)}
+.wy-page--wide{max-width:calc(var(--wy-space-16) * 9)}
+.wy-page > p{margin:0}
+.wy-root .wy-logo{display:inline-flex;align-items:center;gap:var(--wy-space-2);color:var(--wy-text);font-size:var(--wy-text-md);font-weight:var(--wy-weight-semibold);line-height:var(--wy-leading-tight);text-decoration:none;white-space:nowrap}
+.wy-root .wy-logo:hover{color:var(--wy-text)}
+.wy-logo__mark{flex:none}
+.wy-card{padding:var(--wy-space-6);border:1px solid var(--wy-border);border-radius:var(--wy-radius-lg);background:var(--wy-surface)}
+.wy-card > :first-child{margin-top:0}
+.wy-card > :last-child{margin-bottom:0}
+.wy-card__title{margin:0 0 var(--wy-space-2);color:var(--wy-text);font-size:var(--wy-text-xl);font-weight:var(--wy-weight-semibold);line-height:var(--wy-leading-tight);overflow-wrap:anywhere}
+.wy-card p{margin:0 0 var(--wy-space-4);color:var(--wy-text-muted)}
+.wy-card b{color:var(--wy-text);font-weight:var(--wy-weight-semibold)}
+.wy-card code{color:var(--wy-text);font-family:var(--wy-font-mono);font-size:var(--wy-text-sm);overflow-wrap:anywhere}
+.wy-badge{display:inline-flex;align-items:center;gap:calc(var(--wy-space-1) * 1.5);min-height:calc(var(--wy-space-4) + var(--wy-space-1));margin:0 0 var(--wy-space-3);padding:0 var(--wy-space-2);border:1px solid var(--wy-neutral-border);border-radius:var(--wy-radius-pill);background:var(--wy-neutral-bg);color:var(--wy-neutral-fg);font-size:var(--wy-text-xs);font-weight:var(--wy-weight-medium);line-height:var(--wy-leading-tight);white-space:nowrap}
+.wy-badge__dot{flex:none;width:calc(var(--wy-space-1) * 1.5);height:calc(var(--wy-space-1) * 1.5);border-radius:50%;background:currentColor}
+.wy-badge__dot--pulse{animation:wy-pulse 2.4s var(--wy-ease) infinite}
+.wy-badge--info{background:var(--wy-info-bg);border-color:var(--wy-info-border);color:var(--wy-info-fg)}
+.wy-badge--success{background:var(--wy-success-bg);border-color:var(--wy-success-border);color:var(--wy-success-fg)}
+.wy-badge--warning{background:var(--wy-warning-bg);border-color:var(--wy-warning-border);color:var(--wy-warning-fg)}
+.wy-badge--danger{background:var(--wy-danger-bg);border-color:var(--wy-danger-border);color:var(--wy-danger-fg)}
+.wy-root .wy-btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--wy-space-2);min-height:var(--wy-space-8);margin:0;padding:var(--wy-space-1) var(--wy-space-3);border:1px solid var(--wy-border-control);border-radius:var(--wy-radius-md);background:var(--wy-surface);color:var(--wy-text);font:inherit;font-size:var(--wy-text-sm);font-weight:var(--wy-weight-medium);line-height:var(--wy-leading-tight);text-decoration:none;white-space:nowrap;cursor:pointer}
+.wy-root .wy-btn:hover{background:var(--wy-surface-sunken);color:var(--wy-text)}
+.wy-root .wy-btn--primary{background:var(--wy-accent);border-color:var(--wy-accent);color:var(--wy-text-on-accent)}
+.wy-root .wy-btn--primary:hover{background:var(--wy-accent-hover);border-color:var(--wy-accent-hover);color:var(--wy-text-on-accent)}
+.wy-btn-group{display:flex;flex-wrap:wrap;gap:var(--wy-space-2)}
+.wy-code{margin:0 0 var(--wy-space-4);padding:var(--wy-space-3) var(--wy-space-4);border:1px solid var(--wy-border);border-radius:var(--wy-radius-lg);background:var(--wy-surface-sunken);color:var(--wy-text);font-family:var(--wy-font-mono);font-size:var(--wy-text-sm);line-height:var(--wy-leading);white-space:pre-wrap;overflow-wrap:anywhere}
+.wy-steps{margin:0 0 var(--wy-space-2);padding:0;list-style:none}
+.wy-steps > li{display:grid;grid-template-columns:auto 1fr;gap:var(--wy-space-3);padding:var(--wy-space-3) 0;border-top:1px solid var(--wy-border)}
+.wy-steps p{margin:0}
+.wy-steps .wy-code{margin:var(--wy-space-2) 0 0}
+.wy-steps__n{display:inline-flex;align-items:center;justify-content:center;width:var(--wy-space-6);height:var(--wy-space-6);border:1px solid var(--wy-border-strong);border-radius:var(--wy-radius-md);background:var(--wy-surface-sunken);color:var(--wy-text);font-family:var(--wy-font-mono);font-size:var(--wy-text-xs);font-weight:var(--wy-weight-medium)}
+.wy-foot{display:flex;flex-wrap:wrap;align-items:center;gap:var(--wy-space-3);color:var(--wy-text-muted);font-size:var(--wy-text-sm)}
+.wy-mono{font-family:var(--wy-font-mono);font-variant-numeric:tabular-nums}
+.wy-muted{color:var(--wy-text-muted)}
+.wy-text-sm{font-size:var(--wy-text-sm)}
+@keyframes wy-pulse{50%{opacity:0.4}}
+@media (prefers-reduced-motion: reduce){.wy-badge__dot--pulse{animation:none}}
+/* /wy:tokens */
+</style></head><body class="wy-root"><div class="wy-page">
+<a class="wy-logo" href="__PUBLIC_URL__/"><svg class="wy-logo__mark" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="var(--wy-accent)"></rect><path d="M4.5 8 8 17 12 5 16 17 19.5 8" fill="none" stroke="var(--wy-text-on-accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="wy-logo__text">Warpyard</span></a>
+<div class="wy-card">
+<h1 class="wy-card__title">This is an MCP server</h1>
+<p>You have reached Warpyard's MCP server. It is not a web page: add this URL to an MCP client such as Claude or Cursor, and your AI can manage your servers.</p>
+<pre class="wy-code">__MCP_URL__/mcp</pre>
+<div class="wy-btn-group"><a class="wy-btn wy-btn--primary" href="__PUBLIC_URL__/docs">Read the docs</a><a class="wy-btn" href="__PUBLIC_URL__/account">Open your account</a></div>
+</div>
+<p class="wy-muted wy-text-sm">A sign-in error here is expected: a browser cannot authenticate against the MCP server. Your AI client signs in for you.</p>
+</div></body></html>"""
 _MCP_LANDING = _MCP_LANDING.replace("__MCP_URL__", _settings.MCP_URL.rstrip("/")).replace(
     "__PUBLIC_URL__", _settings.PUBLIC_URL.rstrip("/")
 )
@@ -120,32 +167,62 @@ class MCPBrowserLanding:
 app.add_middleware(MCPBrowserLanding)
 
 
+ANALYTICS_ORIGIN = "https://analytics.example.com"  # where the (vendored) Umami tracker posts its beacons
+
+
 class SecurityHeaders:
     """Defense-in-depth response headers. Pure-ASGI (not BaseHTTPMiddleware, which
     buffers and would break the MCP SSE stream) — only rewrites the response-start
-    headers, never the body. CSP is intentionally just frame-ancestors: a script/style
-    policy would break the inline styles + HTMX attributes the templates rely on."""
+    headers, never the body.
+
+    Content-Security-Policy: scripts only from this origin or inline with the per-request
+    nonce. The analytics host is a tenant VM, so it is a connect-src (beacons) and NEVER a
+    script-src: its tracker is vendored at static/js/umami.js. The nonce is put in
+    scope["state"]["csp_nonce"] for the templates' csp_nonce(request). No eval and no inline event handlers (the templates use wy.js
+    data-* hooks instead of hx-on, trigger filters or on* attributes). Styles may be inline:
+    the self-contained pages carry their own <style> and quota bars set a width. No
+    form-action: the OAuth consent form redirects to the client's own redirect URI."""
 
     _ADD = [
         (b"x-frame-options", b"DENY"),
         (b"x-content-type-options", b"nosniff"),
         (b"referrer-policy", b"same-origin"),
-        (b"content-security-policy", b"frame-ancestors 'none'"),
     ]
 
     def __init__(self, app):
         self.app = app
 
+    @staticmethod
+    def policy(nonce: str, host: str) -> str:
+        sockets = f" wss://{host} ws://{host}" if host else ""  # the browser console's websocket
+        return (
+            "default-src 'self'; "
+            f"script-src 'self' 'nonce-{nonce}'; "
+            "style-src 'self' 'unsafe-inline'; "
+            # loopback images: the OAuth completion page pings a local client's callback (Claude Code etc.)
+            "img-src 'self' data: http://localhost:* http://127.0.0.1:*; "
+            "font-src 'self'; "
+            f"connect-src 'self' {ANALYTICS_ORIGIN}{sockets}; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "frame-ancestors 'none'"
+        )
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        nonce = secrets.token_urlsafe(16)
+        scope.setdefault("state", {})["csp_nonce"] = nonce
+        host = dict(scope.get("headers") or []).get(b"host", b"").decode("latin-1")
+        host = host if all(c.isalnum() or c in ".-:[]" for c in host) else ""  # never echo junk into a header
+        csp = (b"content-security-policy", self.policy(nonce, host).encode("latin-1"))
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
                 headers = message.setdefault("headers", [])
                 present = {k.lower() for k, _ in headers}
-                headers.extend((k, v) for k, v in self._ADD if k not in present)
+                headers.extend((k, v) for k, v in [*self._ADD, csp] if k not in present)
             await send(message)
 
         await self.app(scope, receive, send_wrapper)
@@ -154,34 +231,103 @@ class SecurityHeaders:
 app.add_middleware(SecurityHeaders)
 
 
-_NOTFOUND_HTML = """<!doctype html><meta charset="utf-8"><title>Not found — Warpyard</title>
+_NOTFOUND_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Page not found — Warpyard</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 <style>
- body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0c10;color:#e7eaf0;
-  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;
-  background-image:radial-gradient(900px 340px at 50% -140px,rgba(106,125,255,.10),transparent 70%)}
- .card{max-width:420px;padding:2.4rem;text-align:center}
- .mark{width:46px;height:46px;border-radius:12px;margin:0 auto 1.1rem;display:grid;place-items:center;
-  background:linear-gradient(150deg,#8a99ff,#4c5bf0);box-shadow:0 10px 30px -10px #6a7dff}
- .mark svg{width:26px;height:26px}
- h1{font-size:1.4rem;font-weight:600;margin:0 0 .5rem}
- p{color:#97a1b2;line-height:1.6;margin:0 0 1.4rem}
- a.btn{text-decoration:none;font-weight:600;font-size:.9rem;padding:.6rem 1.1rem;border-radius:9px;
-  background:linear-gradient(180deg,#7c8bff,#5a6dff);color:#fff}
-</style>
-<div class="card">
-  <div class="mark"><svg viewBox="0 0 24 24"><path d="M4.5 8 8 17 12 5 16 17 19.5 8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-  <h1>Page not found</h1>
-  <p>That page doesn't exist — it may have been removed, or the address has a typo.</p>
-  <a class="btn" href="/">Back to your servers</a>
-</div>"""
+/* wy:tokens */
+/* generated by scripts/sync_inline_css.py from app/static/css/tokens.css: edit that file, then run the script */
+:root{--wy-neutral-0:#ffffff;--wy-neutral-50:#f7f8fa;--wy-neutral-100:#eff1f4;--wy-neutral-200:#e2e5ea;--wy-neutral-300:#cbd0d8;--wy-neutral-400:#9aa3b0;--wy-neutral-500:#6b7583;--wy-neutral-600:#525b68;--wy-neutral-700:#353a47;--wy-neutral-800:#1f222b;--wy-neutral-900:#13151b;--wy-neutral-950:#0a0b0f;--wy-accent-50:#f0efff;--wy-accent-100:#e3e1ff;--wy-accent-200:#cbc8ff;--wy-accent-300:#b1adff;--wy-accent-400:#918cff;--wy-accent-500:#7268f5;--wy-accent-600:#5b50e0;--wy-accent-700:#4a41bd;--wy-accent-800:#393294;--wy-accent-900:#272365;--wy-color-scheme:dark;--wy-bg:var(--wy-neutral-950);--wy-surface:var(--wy-neutral-900);--wy-surface-raised:var(--wy-neutral-800);--wy-surface-sunken:var(--wy-neutral-950);--wy-border:var(--wy-neutral-800);--wy-border-strong:var(--wy-neutral-700);--wy-border-control:var(--wy-neutral-500);--wy-text:var(--wy-neutral-50);--wy-text-muted:var(--wy-neutral-400);--wy-text-disabled:var(--wy-neutral-600);--wy-text-on-accent:var(--wy-neutral-900);--wy-accent:var(--wy-accent-400);--wy-accent-hover:var(--wy-accent-300);--wy-accent-subtle:#1d1b3c;--wy-accent-border:var(--wy-accent-500);--wy-focus:var(--wy-accent-400);--wy-success-bg:#12301f;--wy-success-fg:#3ecf8e;--wy-success-border:#1f5a39;--wy-warning-bg:#33270c;--wy-warning-fg:#e2b04a;--wy-warning-border:#6a5220;--wy-danger-bg:#3a1717;--wy-danger-fg:#f4736e;--wy-danger-border:#7a2b2b;--wy-info-bg:#1d1b3c;--wy-info-fg:var(--wy-accent-300);--wy-info-border:var(--wy-accent-800);--wy-neutral-bg:var(--wy-neutral-800);--wy-neutral-fg:var(--wy-neutral-300);--wy-neutral-border:var(--wy-neutral-700);--wy-danger:#db332f;--wy-danger-hover:#b72320;--wy-chart-1:var(--wy-accent-400);--wy-chart-2:var(--wy-neutral-400);--wy-chart-grid:var(--wy-neutral-800);--wy-kind:var(--wy-accent-400);--wy-kind-server:var(--wy-accent-400);--wy-kind-container:#4cc9f0;--wy-kind-app:#f472b6;--wy-kind-game:#fb923c;--wy-kind-site:#2dd4bf;--wy-shadow:0 8px 24px -4px rgb(0 0 0 / 0.6),0 0 0 1px var(--wy-border);--wy-overlay:rgb(0 0 0 / 0.6);--wy-font-sans:"Inter Variable",Inter,ui-sans-serif,system-ui,sans-serif;--wy-font-mono:"JetBrains Mono Variable","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;--wy-text-xs:0.75rem;--wy-text-sm:0.8125rem;--wy-text-md:0.875rem;--wy-text-lg:1rem;--wy-text-xl:1.25rem;--wy-text-2xl:1.5rem;--wy-text-3xl:2rem;--wy-leading-tight:1.25;--wy-leading:1.5;--wy-weight-normal:400;--wy-weight-medium:500;--wy-weight-semibold:600;--wy-space-1:4px;--wy-space-2:8px;--wy-space-3:12px;--wy-space-4:16px;--wy-space-6:24px;--wy-space-8:32px;--wy-space-12:48px;--wy-space-16:64px;--wy-radius-sm:6px;--wy-radius-md:8px;--wy-radius-lg:12px;--wy-radius-pill:999px;--wy-content-max:1280px;--wy-sidebar:240px;--wy-sidebar-rail:56px;--wy-topbar:48px;--wy-motion-fast:120ms;--wy-motion:180ms;--wy-ease:cubic-bezier(0.2,0,0,1)}
+@media (prefers-reduced-motion:reduce){:root{--wy-motion-fast:0ms;--wy-motion:0ms}}
+body.wy-root{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:var(--wy-space-6) var(--wy-space-4);background:var(--wy-bg);color:var(--wy-text);font-family:var(--wy-font-sans);font-size:var(--wy-text-md);font-weight:var(--wy-weight-normal);line-height:var(--wy-leading);color-scheme:var(--wy-color-scheme);-webkit-font-smoothing:antialiased}
+.wy-root *,.wy-root *::before,.wy-root *::after{box-sizing:border-box}
+.wy-root a{color:var(--wy-accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.wy-root a:hover{color:var(--wy-accent-hover)}
+.wy-root a:focus-visible,.wy-root .wy-btn:focus-visible{outline:2px solid var(--wy-focus);outline-offset:2px;border-radius:var(--wy-radius-sm)}
+.wy-page{display:flex;flex-direction:column;gap:var(--wy-space-4);width:100%;max-width:calc(var(--wy-space-16) * 7.5)}
+.wy-page--wide{max-width:calc(var(--wy-space-16) * 9)}
+.wy-page > p{margin:0}
+.wy-root .wy-logo{display:inline-flex;align-items:center;gap:var(--wy-space-2);color:var(--wy-text);font-size:var(--wy-text-md);font-weight:var(--wy-weight-semibold);line-height:var(--wy-leading-tight);text-decoration:none;white-space:nowrap}
+.wy-root .wy-logo:hover{color:var(--wy-text)}
+.wy-logo__mark{flex:none}
+.wy-card{padding:var(--wy-space-6);border:1px solid var(--wy-border);border-radius:var(--wy-radius-lg);background:var(--wy-surface)}
+.wy-card > :first-child{margin-top:0}
+.wy-card > :last-child{margin-bottom:0}
+.wy-card__title{margin:0 0 var(--wy-space-2);color:var(--wy-text);font-size:var(--wy-text-xl);font-weight:var(--wy-weight-semibold);line-height:var(--wy-leading-tight);overflow-wrap:anywhere}
+.wy-card p{margin:0 0 var(--wy-space-4);color:var(--wy-text-muted)}
+.wy-card b{color:var(--wy-text);font-weight:var(--wy-weight-semibold)}
+.wy-card code{color:var(--wy-text);font-family:var(--wy-font-mono);font-size:var(--wy-text-sm);overflow-wrap:anywhere}
+.wy-badge{display:inline-flex;align-items:center;gap:calc(var(--wy-space-1) * 1.5);min-height:calc(var(--wy-space-4) + var(--wy-space-1));margin:0 0 var(--wy-space-3);padding:0 var(--wy-space-2);border:1px solid var(--wy-neutral-border);border-radius:var(--wy-radius-pill);background:var(--wy-neutral-bg);color:var(--wy-neutral-fg);font-size:var(--wy-text-xs);font-weight:var(--wy-weight-medium);line-height:var(--wy-leading-tight);white-space:nowrap}
+.wy-badge__dot{flex:none;width:calc(var(--wy-space-1) * 1.5);height:calc(var(--wy-space-1) * 1.5);border-radius:50%;background:currentColor}
+.wy-badge__dot--pulse{animation:wy-pulse 2.4s var(--wy-ease) infinite}
+.wy-badge--info{background:var(--wy-info-bg);border-color:var(--wy-info-border);color:var(--wy-info-fg)}
+.wy-badge--success{background:var(--wy-success-bg);border-color:var(--wy-success-border);color:var(--wy-success-fg)}
+.wy-badge--warning{background:var(--wy-warning-bg);border-color:var(--wy-warning-border);color:var(--wy-warning-fg)}
+.wy-badge--danger{background:var(--wy-danger-bg);border-color:var(--wy-danger-border);color:var(--wy-danger-fg)}
+.wy-root .wy-btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--wy-space-2);min-height:var(--wy-space-8);margin:0;padding:var(--wy-space-1) var(--wy-space-3);border:1px solid var(--wy-border-control);border-radius:var(--wy-radius-md);background:var(--wy-surface);color:var(--wy-text);font:inherit;font-size:var(--wy-text-sm);font-weight:var(--wy-weight-medium);line-height:var(--wy-leading-tight);text-decoration:none;white-space:nowrap;cursor:pointer}
+.wy-root .wy-btn:hover{background:var(--wy-surface-sunken);color:var(--wy-text)}
+.wy-root .wy-btn--primary{background:var(--wy-accent);border-color:var(--wy-accent);color:var(--wy-text-on-accent)}
+.wy-root .wy-btn--primary:hover{background:var(--wy-accent-hover);border-color:var(--wy-accent-hover);color:var(--wy-text-on-accent)}
+.wy-btn-group{display:flex;flex-wrap:wrap;gap:var(--wy-space-2)}
+.wy-code{margin:0 0 var(--wy-space-4);padding:var(--wy-space-3) var(--wy-space-4);border:1px solid var(--wy-border);border-radius:var(--wy-radius-lg);background:var(--wy-surface-sunken);color:var(--wy-text);font-family:var(--wy-font-mono);font-size:var(--wy-text-sm);line-height:var(--wy-leading);white-space:pre-wrap;overflow-wrap:anywhere}
+.wy-steps{margin:0 0 var(--wy-space-2);padding:0;list-style:none}
+.wy-steps > li{display:grid;grid-template-columns:auto 1fr;gap:var(--wy-space-3);padding:var(--wy-space-3) 0;border-top:1px solid var(--wy-border)}
+.wy-steps p{margin:0}
+.wy-steps .wy-code{margin:var(--wy-space-2) 0 0}
+.wy-steps__n{display:inline-flex;align-items:center;justify-content:center;width:var(--wy-space-6);height:var(--wy-space-6);border:1px solid var(--wy-border-strong);border-radius:var(--wy-radius-md);background:var(--wy-surface-sunken);color:var(--wy-text);font-family:var(--wy-font-mono);font-size:var(--wy-text-xs);font-weight:var(--wy-weight-medium)}
+.wy-foot{display:flex;flex-wrap:wrap;align-items:center;gap:var(--wy-space-3);color:var(--wy-text-muted);font-size:var(--wy-text-sm)}
+.wy-mono{font-family:var(--wy-font-mono);font-variant-numeric:tabular-nums}
+.wy-muted{color:var(--wy-text-muted)}
+.wy-text-sm{font-size:var(--wy-text-sm)}
+@keyframes wy-pulse{50%{opacity:0.4}}
+@media (prefers-reduced-motion: reduce){.wy-badge__dot--pulse{animation:none}}
+/* /wy:tokens */
+</style></head><body class="wy-root"><div class="wy-page">
+<a class="wy-logo" href="/"><svg class="wy-logo__mark" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="6" fill="var(--wy-accent)"></rect><path d="M4.5 8 8 17 12 5 16 17 19.5 8" fill="none" stroke="var(--wy-text-on-accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg><span class="wy-logo__text">Warpyard</span></a>
+<div class="wy-card">
+<h1 class="wy-card__title">Page not found</h1>
+<p>That page doesn't exist. It may have been removed, or the address has a typo.</p>
+<a class="wy-btn wy-btn--primary" href="/">Go to your servers</a>
+</div>
+</div></body></html>"""
+
+
+_SERVER_ERROR_HTML = (
+    _NOTFOUND_HTML.replace("<title>Page not found — Warpyard</title>", "<title>Something went wrong — Warpyard</title>")
+    .replace('<h1 class="wy-card__title">Page not found</h1>', '<h1 class="wy-card__title">Something went wrong</h1>')
+    .replace(
+        "<p>That page doesn't exist. It may have been removed, or the address has a typo.</p>",
+        "<p>Warpyard hit an error loading this page. Try again in a moment; if it keeps happening, "
+        f'contact <a href="mailto:{_settings.CONTACT_EMAIL}">{_settings.CONTACT_EMAIL}</a>.</p>',
+    )
+)
+assert _SERVER_ERROR_HTML != _NOTFOUND_HTML  # the 404 markup changed: update the replacements above
+
+_log = logging.getLogger("warpyard")
+
+
+async def server_error(request, exc):
+    """Unhandled exceptions: a branded page for browser navigations, JSON for the API and MCP,
+    plain text otherwise (Starlette's ServerErrorMiddleware still logs the traceback)."""
+    _log.error("unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+    path = request.url.path
+    if path.startswith(("/api/", "/mcp", "/oauth/token", "/oauth/register", "/edge/")):
+        return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+    if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+        return HTMLResponse(_SERVER_ERROR_HTML, status_code=500)
+    return PlainTextResponse("Something went wrong. Try again in a moment.", status_code=500)
+
+
+app.add_exception_handler(Exception, server_error)
 
 
 class BrandedNotFound:
     """Replace bare 404s with a branded page for browser navigations. Pure ASGI; JSON/API
     clients, static files and the MCP stream are passed through untouched."""
 
-    _SKIP = ("/api/", "/mcp", "/static/", "/edge/", "/instances")
+    _SKIP = ("/api/", "/mcp", "/static/", "/edge/")
 
     def __init__(self, app):
         self.app = app

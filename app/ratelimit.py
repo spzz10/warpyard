@@ -1,4 +1,5 @@
-"""In-process rate limiting for the unauthenticated auth endpoints (/login, /reset).
+"""In-process rate limiting: the unauthenticated auth endpoints (/login, /reset) by client
+address, and job-creating server mutations by user (service._throttle_mutation).
 
 Deliberately simple: a sliding window per (bucket, client) held in process memory —
 correct for the documented single-process deployment (docs/ARCHITECTURE.md). bcrypt
@@ -11,7 +12,12 @@ from collections import defaultdict, deque
 from fastapi import Request
 
 WINDOW = 300.0  # seconds
-LIMITS = {"login": 15, "reset": 5, "oauth_reg": 20}  # attempts per client per window
+# attempts per client per window. "wake" is the public wake-on-visit page, which a waiting
+# browser re-requests every 6s (plus a favicon) — sized for that, not for guessing. "mutate"
+# is keyed by USER, not client: 20 server changes / 5 min is more than a human does and far
+# less than a runaway API/MCP client would — see service._throttle_mutation. "totp" is keyed
+# by USER id: second-factor guesses on one account, on top of the per-account lockout.
+LIMITS = {"login": 15, "reset": 5, "oauth_reg": 20, "wake": 120, "mutate": 20, "totp": 10}
 _MAX_KEYS = 10_000  # memory backstop — prune expired entries past this
 
 _hits: dict[tuple[str, str], deque] = defaultdict(deque)

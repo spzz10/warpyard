@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
+{% set nav = 'servers' %}
+{% set breadcrumbs = [("Servers", "/"), ("Setup guide", None)] %}
+{% block title %}Setup guide — Warpyard{% endblock %}
+{% block content %}
+<div class="wy-page-narrow">
+{{ ui.page_header("Setup guide", description="Three short steps: SSH access, a first server, and where things are.") }}
+<ol class="wy-stepper" aria-label="Steps">
+  {% for n, t in [(1, 'Access'), (2, 'First server'), (3, 'What next')] %}
+  <li{% if n == step %} aria-current="step"{% endif %} class="{{ 'on' if n == step else ('done' if n < step) }}"><span class="step-n">{{ n }}</span>{{ t }}</li>
+  {% endfor %}
+</ol>
+
+{% if step == 1 %}
+{#- 1 · Access -#}
+{% call ui.card("SSH access") %}
+<div class="wy-stack">
+<p>Servers are reached over SSH with a key, or through the browser console on each server's page, which needs no key. Add a key now if you have one, or skip this step and use the console.</p>
+{% if key_error %}{{ ui.notice(key_error, "danger", extra='role="alert"') }}{% endif %}
+{% if user.ssh_keys %}{{ ui.notice("Key" ~ ('s' if user.ssh_keys|length > 1 else '') ~ " on your account: " ~ (user.ssh_keys|map(attribute='name')|join(', ')) ~ ". Installed on every server you create.", "info") }}{% endif %}
+<details class="wy-disclosure">
+<summary>How to create a key{{ ui.icon("chevron-down") }}</summary>
+<div class="wy-disclosure__body">
+<h3>macOS and Linux</h3>
+<p>Open Terminal and run:</p>
+{{ ui.code("ssh-keygen -t ed25519", lang="bash") }}
+<p>Press Enter to accept the defaults. Then print the public half and paste the whole line below:</p>
+{{ ui.code("cat ~/.ssh/id_ed25519.pub", lang="bash") }}
+<h3>Windows 10 and 11</h3>
+<p>Open PowerShell or Windows Terminal and run the same two commands:</p>
+{{ ui.code("ssh-keygen -t ed25519\ncat ~/.ssh/id_ed25519.pub", lang="powershell") }}
+<p>The public key file is <span class="wy-mono">C:\Users\&lt;you&gt;\.ssh\id_ed25519.pub</span>. Paste its one line (it starts with <span class="wy-mono">ssh-ed25519</span>) below. The file without <span class="wy-mono">.pub</span> is the private key; it stays on your computer.</p>
+</div>
+</details>
+<form method="post" action="/welcome/key"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<div class="wy-stack">
+{{ ui.textarea("public_key", "Public key", rows=3, id="public_key", mono=True, extra='required placeholder="ssh-ed25519 AAAA… you@host" spellcheck="false" autocapitalize="none"') }}
+{{ ui.field("name", "Key name", id="name", placeholder="laptop") }}
+<div class="wy-btn-group">{{ ui.button("Add key and continue", "primary", type="submit") }}{{ ui.button("Skip and use the browser console", "ghost", href="/welcome?step=2") }}</div>
+</div>
+</form>
+</div>
+{% endcall %}
+
+{% elif step == 2 %}
+{#- 2 · First server -#}
+{% call ui.card("First server") %}
+<div class="wy-stack">
+<p>Pick a name and what the server should run. The plan is chosen for the image; everything else uses the platform defaults. <a href="/new">Use the full form instead</a> for containers, plans and advanced options.</p>
+{% if error %}{{ ui.notice(error, "danger", extra='role="alert"') }}{% endif %}
+<form method="post" action="/welcome/server"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<div class="wy-stack">
+{{ ui.field("label", "Name", id="label", value=label, mono=True, required=True, placeholder="my-app", autocomplete="off", help="Becomes the hostname <name>." ~ base_domain ~ ". Lowercase letters, numbers and hyphens.", extra='pattern="[a-z0-9\\-]+" title="Lowercase letters, numbers and hyphens only" autofocus autocapitalize="none" spellcheck="false"') }}
+<div>
+{% for g in groups %}
+<fieldset class="wy-create__group" data-group="{{ g.key }}">
+<legend class="wy-create__legend">{{ g.heading }}</legend>
+<p class="wy-help">{{ g.blurb }}</p>
+<div class="wy-option-grid">
+{%- for im in g.images %}
+{% call ui.option("image", im.slug, im.name, checked=(loop.first and g == groups[0])) %}<span class="wy-option__title">{{ im.name }}</span><span class="wy-option__meta">{% if im.blurb %}{{ im.blurb }}<br>{% endif %}{% if im.plan %}<span class="wy-mono">{{ im.plan.vcpus }} vCPU · {{ im.plan.memory_mb // 1024 }} GB RAM · {{ im.plan.disk_gb }} GB disk</span>{% endif %}</span>{% endcall %}
+{%- endfor %}
+</div>
+</fieldset>
+{% else %}
+<p class="wy-help">No images are available right now. Contact <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>.</p>
+{% endfor %}
+</div>
+<div class="wy-btn-group">{{ ui.button("Create server", "primary", type="submit", icon="plus", disabled=(not groups)) }}{{ ui.button("Use the full form instead", "ghost", href="/new") }}</div>
+</div>
+</form>
+</div>
+{% endcall %}
+
+{% else %}
+{#- 3 · What next -#}
+{% call ui.card("What next") %}
+<div class="wy-stack">
+<p>{% if has_servers %}Where things are on a server's page.{% else %}Once a server exists, this is where things are on its page.{% endif %}</p>
+{% include "_welcome_next.html" %}
+<form method="post" action="/welcome/done"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<input type="hidden" name="next" value="{{ '/servers/' ~ welcome_server if welcome_server else '/' }}">
+<div class="wy-btn-group">{{ ui.button("Done", "primary", type="submit") }}{% if welcome_server %}{{ ui.button("Open the server", "ghost", href="/servers/" ~ welcome_server) }}{% elif not has_servers %}{{ ui.button("Create a server", "ghost", href="/welcome?step=2") }}{% endif %}</div>
+</form>
+</div>
+{% endcall %}
+{% endif %}
+</div>
+<script nonce="{{ csp_nonce(request) }}">
+  // names are lowercase: fix typing rather than rejecting it
+  var labelEl = document.getElementById('label');
+  if (labelEl) labelEl.addEventListener('input', function () {
+    var lower = labelEl.value.toLowerCase();
+    if (labelEl.value !== lower) labelEl.value = lower;
+  });
+</script>
+{% endblock %}

@@ -11,6 +11,8 @@ token's WYNodeAudit (Sys.Audit + Datastore.Audit, read-only) so the admin Host
 page can read node metrics and storage usage.
 """
 
+import time
+
 import httpx
 
 from app.config import get_settings
@@ -49,18 +51,26 @@ class ProxmoxClient:
             raise ProxmoxError(f"{method} {path} -> {resp.status_code}: {resp.text[:300]}")
         return resp.json().get("data")
 
-    # ── read ────────────────────────────────────────────────────────────
-    def vm_status(self, vmid: int) -> dict:
-        return self._req("GET", f"/nodes/{self.node}/qemu/{vmid}/status/current")
+    @staticmethod
+    def _seg(vt: str) -> str:
+        """API path segment for a guest type: qemu (VM) or lxc (container). Every
+        per-guest endpoint is identical across the two except this segment."""
+        if vt not in ("qemu", "lxc"):
+            raise ValueError(f"unknown virt type {vt!r}")
+        return vt
 
-    def vm_rrddata(self, vmid: int, timeframe: str = "hour") -> list[dict]:
+    # ── read ────────────────────────────────────────────────────────────
+    def vm_status(self, vmid: int, vt: str = "qemu") -> dict:
+        return self._req("GET", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/status/current")
+
+    def vm_rrddata(self, vmid: int, timeframe: str = "hour", vt: str = "qemu") -> list[dict]:
         """Metrics history (cpu/mem/net/disk) for the dashboard graphs. Readable by every
         token (VM.Audit rides along on the shared pool role); callers use 'power' as the
         least dangerous one. timeframe: hour|day|week."""
         return (
             self._req(
                 "GET",
-                f"/nodes/{self.node}/qemu/{vmid}/rrddata",
+                f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/rrddata",
                 params={"timeframe": timeframe, "cf": "AVERAGE"},
             )
             or []
@@ -93,22 +103,137 @@ class ProxmoxClient:
 
     def pool_vmids(self) -> set[int]:
         data = self._req("GET", f"/pools/{self.pool}")
-        return {m["vmid"] for m in data.get("members", []) if m.get("type") == "qemu"}
+        return {m["vmid"] for m in data.get("members", []) if m.get("type") in ("qemu", "lxc")}
 
     def task_status(self, upid: str) -> dict:
         return self._req("GET", f"/nodes/{self.node}/tasks/{upid}/status")
 
+    def wait_task(self, upid: str, timeout: float = 120.0) -> None:
+        """Block until a PVE task finishes. Task-spawning verbs return their UPID while
+        the task still holds the guest's config lock — a caller that chains verbs
+        (delete snapshot -> create snapshot) races that lock unless it waits."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            st = self.task_status(upid)
+            if st.get("status") == "stopped":
+                if st.get("exitstatus") != "OK":
+                    raise ProxmoxError(f"task {upid} failed: {st.get('exitstatus')}")
+                return
+            time.sleep(1)
+        raise ProxmoxError(f"task {upid} timed out after {timeout:.0f}s")
+
+    def _locked_retry_req(self, method: str, path: str, **kwargs) -> str:
+        """Issue a lock-taking guest verb, riding out a briefly-held config lock.
+        PVE rejects rather than queues when another task (snapshot delete, vzdump)
+        holds the lock, so retry for a few seconds; then wait out our own task so
+        the lock is free again by the time we return."""
+        last: ProxmoxError | None = None
+        for _ in range(8):
+            try:
+                upid = self._req(method, path, **kwargs)
+                break
+            except ProxmoxError as e:
+                msg = str(e)
+                if "is locked" not in msg and "can't lock file" not in msg:
+                    raise
+                last = e
+                time.sleep(2)
+        else:
+            raise last
+        self.wait_task(upid)
+        return upid
+
     # ── config-token verbs ──────────────────────────────────────────────
-    def clone(self, template_vmid: int, new_vmid: int, name: str, full: bool = True, storage: str | None = None) -> str:
+    def clone(
+        self,
+        template_vmid: int,
+        new_vmid: int,
+        name: str,
+        full: bool = True,
+        storage: str | None = None,
+        snapname: str | None = None,
+    ) -> str:
         # storage= targets a full clone's disks at a specific storage (e.g. the encrypted-at-rest
         # pool). A full clone is required to cross storages / encryption boundaries.
+        # snapname= copies the disks as of that snapshot — how "save server as image" gets a
+        # consistent full copy of a RUNNING source without stopping it.
         data = {"newid": new_vmid, "name": name, "full": int(full), "pool": self.pool}
         if storage:
             data["storage"] = storage
+        if snapname:
+            data["snapname"] = snapname
         return self._req("POST", f"/nodes/{self.node}/qemu/{template_vmid}/clone", data=data)
 
-    def set_config(self, vmid: int, **config) -> None:
-        self._req("POST", f"/nodes/{self.node}/qemu/{vmid}/config", data=config)
+    def vm_config(self, vmid: int, vt: str = "qemu") -> dict:
+        return self._req("GET", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/config") or {}
+
+    def make_template(self, vmid: int) -> str:
+        """Convert a (stopped) VM into a template: its disks become base volumes that later
+        linked clones hang off. Needs VM.Allocate on the vmid — the pool ACL covers a VM
+        that was cloned INTO the pool, which is why private templates stay in the pool."""
+        return self._req("POST", f"/nodes/{self.node}/qemu/{vmid}/template")
+
+    def set_config(self, vmid: int, vt: str = "qemu", **config) -> None:
+        # LXC uses PUT for config updates; qemu uses POST (async form). Same payload shape.
+        method = "PUT" if vt == "lxc" else "POST"
+        self._req(method, f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/config", data=config)
+
+    # ── LXC create/config (containers provision from an ostemplate tarball; the create
+    # call natively injects hostname, SSH keys, static IP and resources — the LXC
+    # equivalent of clone+cloud-init) ─────────────────────────────────────
+    def ct_net0(self, mac: str, ip_cidr: str, gateway: str, rate_mbps: int) -> str:
+        s = get_settings()
+        # name= is mandatory on the LXC endpoint. hwaddr pins the initial MAC; actual
+        # anti-spoof enforcement is the firewall's macfilter+ipfilter (apply_ipfilter).
+        return (
+            f"name=eth0,bridge={s.TENANT_BRIDGE},hwaddr={mac},ip={ip_cidr},gw={gateway},"
+            f"tag={s.TENANT_VLAN_TAG},rate={max(1, rate_mbps // 8)},firewall=1"
+        )
+
+    def create_ct(
+        self,
+        vmid: int,
+        ostemplate: str,
+        hostname: str,
+        ssh_keys: str,
+        net0: str,
+        cores: int,
+        memory_mb: int,
+        disk_gb: int,
+        storage: str,
+    ) -> str:
+        """Create an unprivileged container. swap=0 always: CT swap is HOST swap, so any
+        swap would leak an encrypted-storage container's memory to unencrypted disk.
+        nesting=1 so Docker/systemd work (the one feature a non-root token may set on an
+        unprivileged CT). A node-wide lxc pids.max cap guards fork bombs (see PVE-SETUP)."""
+        s = get_settings()
+        data = {
+            "vmid": vmid,
+            "ostemplate": ostemplate,
+            "hostname": hostname.split(".")[0],  # short name; tenants get no search domain
+            "ssh-public-keys": ssh_keys,
+            "net0": net0,
+            "nameserver": s.TENANT_NAMESERVERS,
+            "cores": cores,
+            "memory": memory_mb,
+            "swap": 0,
+            "rootfs": f"{storage}:{disk_gb}",
+            "storage": storage,
+            "unprivileged": 1,
+            "features": "nesting=1",
+            "pool": self.pool,
+        }
+        return self._req("POST", f"/nodes/{self.node}/lxc", data=data)
+
+    def restore_ct(self, vmid: int, archive: str, storage: str) -> str:
+        """Restore a PBS archive OVER an existing container. Unlike qemu there is no
+        'archive' param — the volid goes in ostemplate with restore=1. storage is
+        mandatory: without it PVE tries 'local', which can't hold container rootfs."""
+        return self._req(
+            "POST",
+            f"/nodes/{self.node}/lxc",
+            data={"vmid": vmid, "ostemplate": archive, "restore": 1, "force": 1, "storage": storage},
+        )
 
     def set_cloudinit(
         self,
@@ -150,40 +275,51 @@ class ProxmoxClient:
             f"rate={max(1, rate_mbps // 8)},firewall=1",
         )
 
-    def resize_disk(self, vmid: int, disk: str, size_gb: int) -> None:
-        # grow-only: PVE rejects shrink, and we never offer it
-        self._req("PUT", f"/nodes/{self.node}/qemu/{vmid}/resize", data={"disk": disk, "size": f"{size_gb}G"})
+    def resize_disk(self, vmid: int, disk: str, size_gb: int, vt: str = "qemu") -> None:
+        # grow-only: PVE rejects shrink, and we never offer it. LXC's disk key is "rootfs".
+        self._req(
+            "PUT", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/resize", data={"disk": disk, "size": f"{size_gb}G"}
+        )
 
-    def set_resources(self, vmid: int, vcpus: int, memory_mb: int) -> None:
+    def set_onboot(self, vmid: int, on: bool, vt: str = "qemu") -> None:
+        """Start-at-host-boot flag. Nothing else restarts guests after the node reboots, so
+        the platform keeps it equal to "this guest is meant to be running"."""
+        self.set_config(vmid, vt=vt, onboot=1 if on else 0)
+
+    def set_resources(self, vmid: int, vcpus: int, memory_mb: int, vt: str = "qemu") -> None:
+        if vt == "lxc":
+            # containers run on the host CPU natively (no cpu model) and never get swap
+            self.set_config(vmid, vt=vt, cores=vcpus, memory=memory_mb, swap=0)
+            return
         # cpu=host passes the node's real CPU through. The PVE default (kvm64) hides
         # SSE4.2/POPCNT/AVX2, so modern native binaries hang or crash on tenant VMs.
         # Safe here: single standalone node, no live-migration compatibility to keep.
         self.set_config(vmid, cores=vcpus, memory=memory_mb, cpu="host")
 
-    def delete(self, vmid: int) -> str:
+    def delete(self, vmid: int, vt: str = "qemu") -> str:
         return self._req(
             "DELETE",
-            f"/nodes/{self.node}/qemu/{vmid}",
+            f"/nodes/{self.node}/{self._seg(vt)}/{vmid}",
             params={"purge": 1, "destroy-unreferenced-disks": 1},
         )
 
     # ── snapshots (ZFS-backed, instant point-in-time) ───────────────────
-    def snapshot(self, vmid: int, name: str, description: str = "") -> str:
-        return self._req(
+    def snapshot(self, vmid: int, name: str, description: str = "", vt: str = "qemu") -> str:
+        return self._locked_retry_req(
             "POST",
-            f"/nodes/{self.node}/qemu/{vmid}/snapshot",
+            f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/snapshot",
             data={"snapname": name, "description": description},
         )
 
-    def list_snapshots(self, vmid: int) -> list[dict]:
+    def list_snapshots(self, vmid: int, vt: str = "qemu") -> list[dict]:
         # PVE always includes a synthetic "current" entry; the caller filters it out.
-        return self._req("GET", f"/nodes/{self.node}/qemu/{vmid}/snapshot") or []
+        return self._req("GET", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/snapshot") or []
 
-    def delete_snapshot(self, vmid: int, name: str) -> str:
-        return self._req("DELETE", f"/nodes/{self.node}/qemu/{vmid}/snapshot/{name}")
+    def delete_snapshot(self, vmid: int, name: str, vt: str = "qemu") -> str:
+        return self._locked_retry_req("DELETE", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/snapshot/{name}")
 
-    def rollback(self, vmid: int, name: str) -> str:
-        return self._req("POST", f"/nodes/{self.node}/qemu/{vmid}/snapshot/{name}/rollback")
+    def rollback(self, vmid: int, name: str, vt: str = "qemu") -> str:
+        return self._req("POST", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/snapshot/{name}/rollback")
 
     # ── backup-token verbs (PBS-backed, off-host — survives losing the hypervisor) ──
     def backup(self, vmid: int, storage: str) -> str:
@@ -191,7 +327,14 @@ class ProxmoxClient:
         return self._req(
             "POST",
             f"/nodes/{self.node}/vzdump",
-            data={"vmid": vmid, "storage": storage, "mode": "snapshot"},
+            data={
+                "vmid": vmid,
+                "storage": storage,
+                "mode": "snapshot",
+                # Stamp the VM name onto the PBS snapshot (comment column) so
+                # restore points stay identifiable after the guest is gone.
+                "notes-template": "{{guestname}}",
+            },
         )
 
     def list_backups(self, vmid: int, storage: str) -> list[dict]:
@@ -225,14 +368,14 @@ class ProxmoxClient:
             self._req("DELETE", f"{base}/ipset/{name}/{cidr}")
 
     # ── anti-spoof + tenant isolation (generated — never hand-edited) ───
-    def apply_ipfilter(self, vmid: int, ip: str, mac: str, peer_ips: list[str] | None = None) -> None:
+    def apply_ipfilter(self, vmid: int, ip: str, mac: str, peer_ips: list[str] | None = None, vt: str = "qemu") -> None:
         """Pin the VM to its allocated IP+MAC (anti-spoof) AND default-deny inbound so tenants
         on the shared VLAN can't reach each other at L2. Inbound is allowed only from: the edge
         (ingress), the control plane (readiness :22), and this owner's other servers in the
         `wy-peers` ipset (empty unless the owner enabled private networking). Cross-account is
         therefore never reachable. Idempotent."""
         s = get_settings()
-        base = f"/nodes/{self.node}/qemu/{vmid}/firewall"
+        base = f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/firewall"
         self._ensure_ipset(base, "ipfilter-net0", {ip})  # anti-spoof: the VM's own source IP
         self._ensure_ipset(base, "wy-peers", set(peer_ips or []))  # same-owner peers (opt-in)
 
@@ -255,28 +398,30 @@ class ProxmoxClient:
             data={"enable": 1, "ipfilter": 1, "macfilter": 1, "policy_in": "DROP", "policy_out": "ACCEPT"},
         )
 
-    def set_peers(self, vmid: int, peer_ips: list[str]) -> None:
+    def set_peers(self, vmid: int, peer_ips: list[str], vt: str = "qemu") -> None:
         """Update just the same-owner peer allow-list (when the owner's fleet or their private-
         networking setting changes) without touching the rest of the firewall."""
-        self._ensure_ipset(f"/nodes/{self.node}/qemu/{vmid}/firewall", "wy-peers", set(peer_ips or []))
+        self._ensure_ipset(f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/firewall", "wy-peers", set(peer_ips or []))
 
     # ── power-token verbs ───────────────────────────────────────────────
-    def start(self, vmid: int) -> str:
-        return self._req("POST", f"/nodes/{self.node}/qemu/{vmid}/status/start")
+    def start(self, vmid: int, vt: str = "qemu") -> str:
+        return self._req("POST", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/status/start")
 
-    def shutdown(self, vmid: int, timeout: int = 60) -> str:
+    def shutdown(self, vmid: int, timeout: int = 60, vt: str = "qemu") -> str:
         return self._req(
-            "POST", f"/nodes/{self.node}/qemu/{vmid}/status/shutdown", data={"timeout": timeout, "forceStop": 1}
+            "POST",
+            f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/status/shutdown",
+            data={"timeout": timeout, "forceStop": 1},
         )
 
-    def stop(self, vmid: int) -> str:
-        return self._req("POST", f"/nodes/{self.node}/qemu/{vmid}/status/stop")
+    def stop(self, vmid: int, vt: str = "qemu") -> str:
+        return self._req("POST", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/status/stop")
 
-    def reboot(self, vmid: int, timeout: int = 60) -> str:
-        return self._req("POST", f"/nodes/{self.node}/qemu/{vmid}/status/reboot", data={"timeout": timeout})
+    def reboot(self, vmid: int, timeout: int = 60, vt: str = "qemu") -> str:
+        return self._req("POST", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/status/reboot", data={"timeout": timeout})
 
     # ── console-token verbs ─────────────────────────────────────────────
-    def vncproxy(self, vmid: int) -> dict:
+    def vncproxy(self, vmid: int, vt: str = "qemu") -> dict:
         """Returns {ticket, port, ...}; the API layer wraps this in its own
         short-lived, user+vmid-bound, one-time ticket before it reaches a browser."""
-        return self._req("POST", f"/nodes/{self.node}/qemu/{vmid}/vncproxy", data={"websocket": 1})
+        return self._req("POST", f"/nodes/{self.node}/{self._seg(vt)}/{vmid}/vncproxy", data={"websocket": 1})

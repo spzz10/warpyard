@@ -1,0 +1,10 @@
+[Unit]
+Description=Warpyard: monthly OS golden-template refresh
+
+[Timer]
+OnCalendar=*-*-03 04:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

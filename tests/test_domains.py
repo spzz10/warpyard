@@ -133,3 +133,61 @@ def test_edge_routes_only_exposes_active(client, db, seeded, monkeypatch):
     assert "waiting.example.com" not in hosts
     os.environ["EDGE_SYNC_TOKEN"] = ""
     get_settings.cache_clear()
+
+
+# ── custom domains on servers that terminate their own TLS (site-hosts) ──────────────
+def test_site_hosts_lists_only_active_custom_domains(db, seeded, monkeypatch):
+    inst = _instance(db, seeded, label="shop")
+    monkeypatch.setattr(service.dns_check, "resolves_to_edge", lambda h: h == "live.example.com")
+    service.add_domain(db, seeded["user"], inst.id, "live.example.com")
+    service.add_domain(db, seeded["user"], inst.id, "waiting.example.com")
+    assert service.site_hosts(db, "SHOP") == ["live.example.com"]  # no system host, no pending
+    assert service.site_hosts(db, "nobody") == []
+
+
+def test_site_hosts_route_is_public_plain_text(client, db, seeded, yes_dns):
+    inst = _instance(db, seeded, label="shop")
+    service.add_domain(db, seeded["user"], inst.id, "b.example.com")
+    service.add_domain(db, seeded["user"], inst.id, "a.example.com")
+    r = client.get("/site-hosts/shop")
+    assert r.status_code == 200 and r.text == "a.example.com\nb.example.com\n"
+    assert client.get("/site-hosts/unknown").text == ""
+    assert client.get("/site-hosts/bad..name").status_code == 404
+
+
+def test_destroyed_server_serves_no_hosts(db, seeded, yes_dns):
+    inst = _instance(db, seeded, label="gone")
+    service.add_domain(db, seeded["user"], inst.id, "old.example.com")
+    inst.status = "destroyed"
+    db.commit()
+    assert service.site_hosts(db, "gone") == []
+
+
+def test_old_self_terminating_server_is_told_to_update(db, seeded):
+    from datetime import UTC, datetime
+
+    inst = _instance(db, seeded, label="old")
+    inst.tls_passthrough = True
+    inst.created_at = datetime(2026, 7, 13, tzinfo=UTC)
+    assert service.domains_need_update(inst) is True
+    inst.created_at = datetime(2027, 1, 1, tzinfo=UTC)
+    assert service.domains_need_update(inst) is False
+    inst.tls_passthrough = False
+    inst.created_at = datetime(2026, 7, 13, tzinfo=UTC)
+    assert service.domains_need_update(inst) is False  # edge-terminated: always worked
+
+
+def test_dns_check_prefers_public_resolver(monkeypatch):
+    from app import dns_check
+
+    monkeypatch.setattr(dns_check, "_doh_a_records", lambda h: ["203.0.113.10"])
+    assert dns_check.resolves_to_edge("x.example.com") is True
+    monkeypatch.setattr(dns_check, "_doh_a_records", lambda h: [])
+    assert dns_check.resolves_to_edge("x.example.com") is False  # authoritative "no", no fallback
+
+
+def test_addon_installer_offers_domains():
+    from pathlib import Path
+
+    sh = (Path(__file__).parent.parent / "deploy" / "addons" / "setup.sh").read_text()
+    assert "domains) domains_addon ;;" in sh and "/site-hosts/$label" in sh

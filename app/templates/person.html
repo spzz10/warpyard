@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
+{% import "_admin_ui.html" as adm %}
+{% set nav = 'people' %}
+{% set breadcrumbs = [("Members", "/people"), (p.email, None)] %}
+{% block title %}{{ p.email }} — Members — Warpyard{% endblock %}
+{% block content %}
+{#- Admin-only member page. Every action posts the same route as before, from a confirm dialog
+    rendered after the cards (outside any hidden region). Copy the tests pin: "Suspend account",
+    "can't suspend yourself", "Locked", "Not locked", "Unlock now", "Reset 2FA", "Off", and the
+    "12.4/500 GB this month" transfer text (tests/test_usage.py). -#}
+<header class="wy-page-header">
+<div class="wy-page-header__text">
+<h1 class="wy-page-header__title">{{ p.email }}{% if p.status == 'active' %}{{ ui.badge("Active", "success") }}{% else %}{{ ui.badge("Suspended", "warning") }}{% endif %}{% if p.is_admin %}{{ ui.badge("Admin", "info", dot=False, icon="shield-check") }}{% endif %}{% if is_self %}{{ ui.badge("You") }}{% endif %}</h1>
+<p class="wy-page-header__desc">Joined {{ p.created_at[:10] if p.created_at else "—" }}. Last sign-in {% if p.last_login_at %}{{ p.last_login_at[:16]|replace('T', ' ') }} UTC{% else %}never{% endif %}.</p>
+</div>
+</header>
+<div class="wy-stack">
+{% if flash == 'saved' %}{{ ui.notice("Saved.", "success", extra='role="status"') }}{% endif %}
+{% if flash == 'suspended' %}{{ ui.notice("Account suspended. Sessions and keys are void; the servers are shutting down.", "warning", extra='role="status"') }}{% endif %}
+{% if flash == 'unsuspended' %}{{ ui.notice("Account reopened. Suspended servers are now stopped; the owner powers on what they want.", "success", extra='role="status"') }}{% endif %}
+{% if flash == 'unlocked' %}{{ ui.notice("Sign-in unlocked.", "success", extra='role="status"') }}{% endif %}
+{% if flash == '2fa_reset' %}{{ ui.notice("Two-factor reset. The owner has been emailed and can sign in with their password alone.", "success", extra='role="status"') }}{% endif %}
+{% if flash_err %}{{ ui.notice(flash_err, "danger", extra='role="alert"') }}{% endif %}
+
+<div class="wy-stack wy-stack--tight">
+{% call ui.card("Servers", flush=True) %}
+{% call ui.table([{"label": "Name", "key": "name"}, {"label": "Status", "key": "status"}, {"label": "Plan", "key": "plan"}, {"label": "Hostname", "key": "hostname"}, {"label": "Transfer", "key": "transfer"}, {"label": "Notes", "key": "notes"}], caption="Servers owned by " ~ p.email) %}
+{%- for s in p.server_list %}
+<tr>
+<td data-label="Name">{% if is_self %}<a href="/servers/{{ s.id }}">{{ s.label }}</a>{% else %}{{ s.label }}{% endif %}</td>
+<td data-label="Status">{{ ui.status_badge(s.status, label=s.status_label) }}</td>
+<td data-label="Plan" class="wy-mono">{{ s.plan }}</td>
+<td data-label="Hostname" class="wy-mono">{% if s.hostname %}{{ s.hostname }}{% else %}<span class="wy-muted">Pending</span>{% endif %}</td>
+<td data-label="Transfer"><span class="wy-row"><span class="wy-mono">{{ s.transfer.used_gb }}{% if s.transfer.allowance_gb %}/{{ s.transfer.allowance_gb }}{% endif %} GB this month</span>{% if s.transfer.throttled %}{{ ui.badge("Throttled", "warning") }}{% endif %}</span></td>
+<td data-label="Notes">{% if s.cpu_alerted_at %}CPU notice {{ s.cpu_alerted_at[:10] }}{% endif %}{% if s.suspended_at %}{% if s.cpu_alerted_at %} · {% endif %}Suspended {{ s.suspended_at[:10] }}{% endif %}{% if not s.cpu_alerted_at and not s.suspended_at %}<span class="wy-muted">—</span>{% endif %}</td>
+</tr>
+{%- else %}
+{{ ui.table_empty(6, "No servers.", icon="server") }}
+{%- endfor %}
+{% endcall %}
+{% endcall %}
+{% if p.server_list and not is_self %}<p class="wy-help">Server pages are owner-only, so the names are not links.</p>{% endif %}
+</div>
+
+{% call ui.card("Quotas and role") %}
+<div class="wy-stack">
+<div class="wy-person-quotas">
+{{ adm.qbar("Servers", p.servers.live, p.servers.max) }}
+{{ adm.qbar("vCPU", p.vcpus.used, p.vcpus.max) }}
+{{ adm.qbar("Disk", p.disk_gb.used, p.disk_gb.max, unit="GB") }}
+{% if p.invites.left is none %}<div class="wy-quota"><div class="wy-quota__head"><span class="wy-quota__label">Invites</span><span class="wy-quota__value wy-mono">{{ p.invites.used }} used, unlimited</span></div></div>{% else %}{{ adm.qbar("Invites", p.invites.used, p.invites.max) }}{% endif %}
+</div>
+<form method="post" action="/people/{{ p.id }}" class="wy-stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<div class="wy-person-quotas">
+{{ ui.field("max_instances", "Servers", type="number", value=p.servers.max, id="max_instances", extra='min="0" inputmode="numeric"') }}
+{{ ui.field("max_vcpus", "vCPU", type="number", value=p.vcpus.max, id="max_vcpus", extra='min="0" inputmode="numeric"') }}
+{{ ui.field("max_disk_gb", "Disk (GB)", type="number", value=p.disk_gb.max, id="max_disk_gb", extra='min="0" inputmode="numeric"') }}
+{{ ui.field("max_invites", "Invites", type="number", value=p.invites.max, id="max_invites", extra='min="0" inputmode="numeric"') }}
+</div>
+<p class="wy-help">Lowering a quota below current use blocks new creates; it never touches what is running.</p>
+{{ adm.switch_on("is_admin", "Admin", checked=p.is_admin, disabled=is_self, help=("You can't remove your own admin access; another admin can." if is_self else "Full access: Members, Invites, the admin API and unlimited invites.")) }}
+{% if is_self %}<input type="hidden" name="is_admin" value="on">{% endif %}
+<div class="wy-row">{{ ui.button("Save", "primary", type="submit") }}</div>
+</form>
+</div>
+{% endcall %}
+
+{% call ui.card("Access") %}
+{% call ui.kv() %}
+{% call ui.kv_row("Account") %}
+<div class="wy-stack wy-stack--tight">
+<div>{% if p.status == 'active' %}{{ ui.badge("Active", "success") }}{% else %}{{ ui.badge("Suspended", "warning") }}{% endif %}</div>
+{% if is_self %}
+<p class="wy-help">You can't suspend yourself. Another admin can.</p>
+{% elif p.status == 'active' %}
+<p class="wy-help">Suspending locks the account at once (browser sessions, API keys and OAuth tokens stop working) and powers every server off into a suspended state the owner cannot leave. Nothing is deleted.</p>
+<div class="wy-row">{{ ui.button("Suspend account", "danger", icon="lock", extra='data-wy-open="wy-suspend"') }}</div>
+{% else %}
+<p class="wy-help">Unsuspending restores sign-in, API keys and OAuth tokens. Suspended servers become stopped; nothing is powered on automatically.</p>
+<div class="wy-row">{{ ui.button("Unsuspend account", "primary", extra='data-wy-open="wy-unsuspend"') }}</div>
+{% endif %}
+</div>
+{% endcall %}
+{% call ui.kv_row("Sign-in lockout") %}
+<div class="wy-stack wy-stack--tight">
+{% if p.locked_minutes %}
+<div class="wy-row">{{ ui.badge("Locked", "warning") }}<span class="wy-muted wy-text-sm">{{ p.locked_minutes }} min left after repeated failed sign-ins</span></div>
+<div class="wy-row">{{ ui.button("Unlock now", extra='data-wy-open="wy-unlock"') }}</div>
+{% else %}
+<div>{{ ui.badge("Not locked") }}</div>
+{% endif %}
+</div>
+{% endcall %}
+{% call ui.kv_row("Two-factor") %}
+<div class="wy-stack wy-stack--tight">
+{% if p.totp_enabled_at %}
+<div class="wy-row">{{ ui.badge("On", "success") }}<span class="wy-muted wy-text-sm">since {{ p.totp_enabled_at[:10] }}</span></div>
+<p class="wy-help">Resetting removes the second factor and the recovery codes; the password alone signs the owner in until they enrol again. The owner is emailed.</p>
+<div class="wy-row">{{ ui.button("Reset 2FA", "danger", extra='data-wy-open="wy-reset-2fa"') }}</div>
+{% else %}
+<div>{{ ui.badge("Off") }}</div>
+{% endif %}
+</div>
+{% endcall %}
+{% endcall %}
+{% endcall %}
+</div>
+
+{% if not is_self and p.status == 'active' %}
+{{ ui.confirm_dialog("wy-suspend", "Suspend " ~ p.email, "Browser sessions, API keys and OAuth tokens stop working at once, and every server is powered off into a suspended state. Nothing is deleted; you can unsuspend later.", "/people/" ~ p.id ~ "/suspend", confirm_label="Suspend account") }}
+{% elif not is_self %}
+{{ ui.confirm_dialog("wy-unsuspend", "Unsuspend " ~ p.email, "Sign-in, API keys and OAuth tokens work again. Suspended servers become stopped; nothing is powered on automatically.", "/people/" ~ p.id ~ "/unsuspend", confirm_label="Unsuspend account", danger=False) }}
+{% endif %}
+{% if p.locked_minutes %}
+{{ ui.confirm_dialog("wy-unlock", "Unlock sign-in", "Clears the lockout and the failed-attempt counter so " ~ p.email ~ " can sign in right away.", "/people/" ~ p.id ~ "/unlock", confirm_label="Unlock now", danger=False) }}
+{% endif %}
+{% if p.totp_enabled_at %}
+{{ ui.confirm_dialog("wy-reset-2fa", "Reset two-factor for " ~ p.email, "The second factor and the recovery codes are removed. Their password alone signs them in until they set it up again; they are emailed about the change.", "/people/" ~ p.id ~ "/reset-2fa", confirm_label="Reset 2FA") }}
+{% endif %}
+{% endblock %}

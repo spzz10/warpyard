@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Repoint an OS image row at a new golden template (control plane, run as admin → sudo -u warpyard).
+#   wy-repoint-image <slug> <template vmid>      → prints "slug|vmid" (the updated row) or fails
+# Called by refresh.sh on the hypervisor over the wy-refresh forced-command key; also fine by hand
+# (rollback = repoint at the previous generation's vmid).
+set -euo pipefail
+slug="${1:?usage: wy-repoint-image <slug> <vmid>}"; vmid="${2:?usage: wy-repoint-image <slug> <vmid>}"
+[[ "$slug" =~ ^[a-z0-9.-]+$ ]] || { echo "bad slug '$slug'" >&2; exit 2; }
+[[ "$vmid" =~ ^9[0-9]{3}$ ]]  || { echo "bad vmid '$vmid' (templates are 9000-9999)" >&2; exit 2; }
+out=$(sudo -n -u warpyard psql -Atq warpyard -c \
+  "UPDATE images SET template_vmid=$vmid WHERE slug='$slug' AND category='os' RETURNING slug,template_vmid")
+[ -n "$out" ] || { echo "no category=os images row for slug '$slug'" >&2; exit 3; }
+echo "$out"

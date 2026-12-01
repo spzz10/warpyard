@@ -25,7 +25,7 @@ def test_invite_mint_redeem_and_single_use(client, db):
     assert token
 
     fresh = client.__class__(client.app)  # separate cookie jar = anonymous
-    r = fresh.post(f"/join/{token}", data={"email": "sam@example.com", "password": "harbor12345"})
+    r = fresh.post(f"/join/{token}", data={"email": "sam@example.com", "password": "harbor12345", "accept": "on"})
     assert r.status_code in (200, 303)
     assert db.scalar(__import__("sqlalchemy").select(User).where(User.email == "sam@example.com"))
     # reuse rejected
@@ -41,4 +41,4 @@ def test_admin_gate(client, db):
     db.add(U(email="plain@warpyard.test", password_hash=security.hash_password("warpyard"), is_admin=False))
     db.commit()
     client.post("/login", data={"email": "plain@warpyard.test", "password": "warpyard"})
-    assert client.get("/invites").status_code == 403
+    assert client.get("/invites").status_code == 404  # admin pages don't exist for members (same as /host, /people)

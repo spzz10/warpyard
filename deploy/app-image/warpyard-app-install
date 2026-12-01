@@ -10,9 +10,9 @@ exec >>"$LOG" 2>&1
 echo "== warpyard-app-install $(date -u +%FT%TZ)"
 
 # shellcheck disable=SC1091
-. /etc/warpyard-app.env # APP=<slug> + BASE_DOMAIN, baked at template build
+. /etc/warpyard-app.env # APP=<slug>, baked at template build
 DIR=/opt/warpyard-app
-HOST="$(hostname -s).${BASE_DOMAIN:-example.com}"
+HOST="$(hostname -s).example.com"
 
 gen() { tr -dc 'a-z0-9' </dev/urandom | head -c 14; }
 

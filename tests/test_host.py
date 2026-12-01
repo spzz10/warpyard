@@ -1,6 +1,6 @@
-"""Host page: hoststats shaping (node rrd → chart points, status/storage/VMs
-→ overview), the Board-model visibility filter on the VM table, and route gating
-(members only — logged-out gets nothing).
+"""Host page: hoststats shaping (node rrd → chart points, status/storage → overview),
+the no-per-VM-data guarantee (nothing tenant-specific reaches the page), and route gating
+(admins only — members get a 404, logged-out gets nothing).
 
 Real node rrddata rows (captured live from a real PVE node, 2026-07-14, power token with
 WYNodeAudit) look like:
@@ -117,7 +117,7 @@ def _login(client, db, user, admin=False):
 
 
 def _fleet(db, seeded):
-    """portrait = seeded user's private server; shared-site = another member's Board share."""
+    """portrait = seeded user's server; shared-site = another member's server (name kept from the old board era)."""
     other = User(email="neighbor@example.com")
     db.add(other)
     db.flush()
@@ -136,7 +136,6 @@ def _fleet(db, seeded):
         label="shared-site",
         status="running",
         vmid=90002,
-        shared=True,
     )
     db.add_all([mine, theirs])
     db.commit()
@@ -192,58 +191,32 @@ def test_sparkline_shapes():
 # ---- overview shaping ----
 
 
-def test_overview_admin_sees_everything(stub, db, seeded):
+def test_overview_host_facts(stub, db, seeded):
     stub.rows = RRD_HOUR
-    mine, theirs, other = _fleet(db, seeded)
-    seeded["user"].is_admin = True
-    db.commit()
-    ov = hoststats.overview(db, seeded["user"])
+    _fleet(db, seeded)
+    ov = hoststats.overview()
     assert ov["cores"] == 56 and ov["cpu_pct"] == 0.9
     assert ov["model"] == "2× Intel Xeon E5-2680 v4"
     assert ov["mem_pct"] == 21 and ov["pve"] == "7.0-14" and ov["kernel"] == "6.8.4-2-pve"
-    assert ov["vms_running"] == 2 and ov["vms_total"] == 3 and ov["alloc_vcpus"] == 8
-    assert ov["admin"] is True
 
     names = [s["name"] for s in ov["storage"]]
     assert names == ["vmpool", "vmpool-enc", "local"]  # curated order, inactive hidden
     assert ov["storage"][2]["pct"] == 48 and ov["storage"][2]["tone"] == ""
 
-    vms = ov["vms"]
-    assert [v["name"] for v in vms] == ["asleep", "portrait", "shared-site"]  # all, name-sorted
-    portrait = vms[1]
-    assert portrait["instance_id"] == mine.id and portrait["owner"] == "friend"
-    assert portrait["running"] and portrait["cpu_pct"] == 0.3
-    assert vms[0]["instance_id"] is None and vms[0]["cpu_pct"] is None  # unmapped + stopped
+    # nothing per VM / per tenant is exposed — host-level facts only
+    assert not {k for k in ov if k.startswith(("vms", "alloc"))} and "admin" not in ov
 
     # trends + composition come from the hour rrd
     assert ov["sparks"]["cpu"] and ov["sparks"]["net"]
     assert ov["net_now"] == "↓10 B/s ↑20 B/s"
     comp = ov["composition"]
     assert [c["label"].split(" ")[0] for c in comp] == ["VMs", "ZFS", "Free"]
-    # top consumers ranked by host impact: shared-site burns 0.8 cores vs portrait's ~0.007
-    assert ov["top_cpu"][0]["name"] == "shared-site" and ov["top_cpu"][0]["width"] == 100
-    assert ov["top_mem"][0]["name"] == "shared-site"
-
-
-def test_overview_member_sees_own_plus_shared(stub, db, seeded):
-    mine, theirs, other = _fleet(db, seeded)
-    ov = hoststats.overview(db, seeded["user"])
-    assert ov["admin"] is False
-    vms = ov["vms"]
-    # asleep (unmapped) is hidden; own + the neighbor's Board share remain
-    assert [v["name"] for v in vms] == ["portrait", "shared-site"]
-    assert vms[0]["instance_id"] == mine.id  # own → linked
-    assert vms[1]["instance_id"] is None and vms[1]["owner"] == "neighbor"  # shared → visible, not linked
-    # capacity tallies still describe the whole host
-    assert ov["vms_total"] == 3 and ov["alloc_vcpus"] == 8
-    # top consumers only rank what the member can see
-    assert all(b["name"] in ("portrait", "shared-site") for b in ov["top_cpu"] + ov["top_mem"])
 
 
 def test_storage_tone_thresholds(stub, db, seeded):
     STORAGES.append({"storage": "hot", "type": "dir", "active": 1, "total": 100, "used": 92})
     try:
-        ov = hoststats.overview(db, seeded["user"])
+        ov = hoststats.overview()
         hot = next(s for s in ov["storage"] if s["name"] == "hot")
         assert hot["tone"] == "bad" and hot["pct"] == 92
     finally:
@@ -258,11 +231,6 @@ def test_fmt_helpers():
     assert hoststats.fmt_uptime(0) == "—"
 
 
-def test_snapshot(stub):
-    s = hoststats.snapshot()
-    assert s == {"cpu_pct": 0.9, "mem_pct": 21, "vms_running": 2, "vms_total": 3, "uptime": "13d 7h"}
-
-
 # ---- routes ----
 
 
@@ -272,30 +240,37 @@ def test_host_routes_need_login(client, stub):
     assert client.get("/host/metrics.json").status_code == 401
 
 
-def test_host_page_renders_for_member(client, db, seeded, stub):
+def test_host_hidden_from_members(client, db, seeded, stub):
+    """Hypervisor facts (node, CPU model, load, storage) are admin business: a member gets a
+    404 — not a 403, which would confirm the page exists — and no nav link to it."""
     _fleet(db, seeded)
     _login(client, db, seeded["user"], admin=False)
-    html = client.get("/host").text
+    assert client.get("/host").status_code == 404
+    assert client.get("/host/overview").status_code == 404
+    assert client.get("/host/metrics.json").status_code == 404
+    assert 'href="/host"' not in client.get("/").text
+
+
+def test_host_page_renders_for_admin(client, db, seeded, stub):
+    _fleet(db, seeded)
+    _login(client, db, seeded["user"], admin=True)
+    assert 'href="/host"' in client.get("/").text
+    r = client.get("/host")
+    assert r.status_code == 200
+    html = r.text
     assert "Platform host" in html and "pve-test-node" in html
     assert 'data-chart="cpu"' in html and 'data-chart="pressure"' in html
-    assert "vmpool" in html and "Servers on this host" in html
-    assert "shared-site" in html and "asleep" not in html  # visibility filter reaches the page
-    assert "other members' servers stay private" in html
+    assert "vmpool" in html
+    # no per-VM data on the page at all — not even the member's own server
+    assert "shared-site" not in html and "asleep" not in html and "portrait" not in html
+    assert "Tenant VMs" not in html and "Top consumers" not in html
     ids = re.findall(r'\bid="([^"]+)"', html)
     assert not {i for i in ids if ids.count(i) > 1}, "duplicate DOM ids"
 
     frag = client.get("/host/overview").text
     assert 'hx-swap-oob="innerHTML"' in frag and "ht-tiles" in frag
-    # sortable VM table: headers declare sort keys, rows carry raw sortable values
-    assert 'data-sort="cpu"' in frag and 'data-sort="uptime"' in frag
-    assert 'data-mem="2147483648"' in frag and 'data-vmid="90002"' in frag
+    assert "data-vmid" not in frag and "Servers on this host" not in frag
 
     data = client.get("/host/metrics.json").json()
     assert data["timeframe"] == "hour" and data["points"] == []
     assert client.get("/host/metrics.json?timeframe=year").status_code == 400
-
-
-def test_board_shows_platform_health_strip(client, db, seeded, stub):
-    _login(client, db, seeded["user"])
-    html = client.get("/board").text
-    assert "Platform host" in html and 'href="/host"' in html and "servers up" in html

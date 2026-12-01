@@ -67,6 +67,6 @@ def test_approve_requires_admin(client, db, seeded):
     db.commit()
     _login(client, db, seeded["user"])  # not an admin
     req = db.query(InviteRequest).one()
-    assert client.post(f"/invites/requests/{req.id}/approve").status_code == 403
+    assert client.post(f"/invites/requests/{req.id}/approve").status_code == 404  # admin-only: same 404 as the page
     db.refresh(req)
     assert req.status == "pending"

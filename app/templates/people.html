@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
+{% import "_admin_ui.html" as adm %}
+{% set nav = 'people' %}
+{% block title %}Members — Warpyard{% endblock %}
+{% block content %}
+{#- Admin-only. The table header is written out by hand because tests/test_usage.py pins the
+    Transfer <th title=…> byte for byte; the platform switches submit value="on" (adm.switch_on),
+    which is what /people/platform reads. -#}
+{{ ui.page_header("Members", description="Every account on this Warpyard: quotas, status and what each member runs. Open one to edit it.", count=people|length) }}
+<div class="wy-stack">
+{% if flash == 'platform' %}{{ ui.notice("Platform settings saved.", "success", extra='role="status"') }}{% endif %}
+{% if flash == 'maintenance' %}{{ ui.notice("Maintenance windows updated.", "success", extra='role="status"') }}{% endif %}
+{% if flash_err %}{{ ui.notice(flash_err, "danger", extra='role="alert"') }}{% endif %}
+{% call ui.stat_row() %}
+{{ ui.stat("Members", people|length) }}
+{{ ui.stat("Active", people|selectattr('status', 'equalto', 'active')|list|length) }}
+{{ ui.stat("Suspended", people|rejectattr('status', 'equalto', 'active')|list|length) }}
+{{ ui.stat("Servers", people|sum(attribute='servers.live'), delta=people|sum(attribute='servers.running') ~ " running") }}
+{% endcall %}
+{% call ui.card(flush=True) %}
+<div class="wy-table-wrap wy-members-table" data-wy-scroll-cue>
+<table class="wy-table wy-table--stack">
+<caption class="wy-visually-hidden">Members and their quotas</caption>
+<thead><tr>
+<th scope="col">Member</th><th scope="col">Status</th><th scope="col">Servers</th><th scope="col">vCPU</th><th scope="col">Disk</th><th title="In + out across live servers, this calendar month (UTC)">Transfer</th><th scope="col">Invites</th><th scope="col">Last sign-in</th><th scope="col">Joined</th>
+</tr></thead>
+<tbody>
+{%- for p in people %}
+<tr>
+<td data-label="Member"><span class="wy-row wy-members-table__member"><a href="/people/{{ p.id }}">{{ p.email }}</a>{% if p.is_admin %}{{ ui.badge("Admin", "info", dot=False, icon="shield-check") }}{% endif %}{% if p.id == user.id %}{{ ui.badge("You") }}{% endif %}</span></td>
+<td data-label="Status">{% if p.status == 'active' %}{{ ui.badge("Active", "success") }}{% else %}{{ ui.badge("Suspended", "warning") }}{% endif %}</td>
+<td data-label="Servers">{{ adm.qbar(None, p.servers.live, p.servers.max, aria="Servers used by " ~ p.email, note=((p.servers.running ~ " running") if p.servers.running else None)) }}</td>
+<td data-label="vCPU">{{ adm.qbar(None, p.vcpus.used, p.vcpus.max, aria="vCPU used by " ~ p.email) }}</td>
+<td data-label="Disk">{{ adm.qbar(None, p.disk_gb.used, p.disk_gb.max, unit="GB", aria="Disk used by " ~ p.email) }}</td>
+<td data-label="Transfer" class="wy-mono">{{ p.transfer_gb }} GB</td>
+<td data-label="Invites">{% if p.invites.left is none %}<span class="wy-muted">Unlimited</span>{% else %}{{ adm.qbar(None, p.invites.used, p.invites.max, aria="Invites used by " ~ p.email) }}{% endif %}</td>
+<td data-label="Last sign-in">{{ adm.reltime(p.last_login_at, "Never") }}</td>
+<td data-label="Joined">{{ adm.reltime(p.created_at) }}</td>
+</tr>
+{%- else %}
+{{ ui.table_empty(9, "No members yet.", icon="users") }}
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{% endcall %}
+{% call ui.card("Platform settings") %}
+<form method="post" action="/people/platform" class="wy-stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ adm.switch_on("members_can_invite", "Members can invite", checked=platform.members_can_invite, help="Each member gets invites on their Account page. Off: only admins create invites, and the tab disappears for members.") }}
+{{ adm.switch_on("read_only", "Read-only mode", checked=platform.read_only, help="Every change (creates, power actions, resizes, snapshots, backups, domains, port forwards, keys) is refused with a clear message. Pages, the API and MCP keep answering reads. Admin actions here still work.") }}
+{%- if features %}
+<fieldset class="wy-features">
+<legend class="wy-features__legend">Features</legend>
+<p class="wy-help">New capabilities ship switched off. Turning one on shows it to every member within about 30 seconds.</p>
+{%- for key, f in features.items() %}
+{{ adm.switch_on(key, f[0], checked=platform[key], help=f[1]) }}
+{%- endfor %}
+</fieldset>
+{%- endif %}
+{{ ui.field("maintenance_message", "Maintenance message", value=platform.maintenance_message, id="maintenance_message", optional=True, help="Shown as a banner on every signed-in page while it is not empty. Takes effect within about 30 seconds.", extra='maxlength="300"') }}
+<div class="wy-row">{{ ui.button("Save settings", "primary", type="submit") }}</div>
+</form>
+{% endcall %}
+{% call ui.card("Maintenance windows", flush=True) %}
+{% call ui.table([{"label": "Window (UTC)", "key": "when"}, {"label": "Status", "key": "status"}, {"label": "Result", "key": "result"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Maintenance windows") %}
+{% for w in windows %}
+<tr>
+<td data-label="Window (UTC)"><span class="wy-mono wy-text-xs">{{ w.starts_at[:16]|replace('T', ' ') }} to {{ w.ends_at[11:16] }}</span>{% if w.message %}<div class="wy-muted wy-text-sm">{{ w.message }}</div>{% endif %}</td>
+<td data-label="Status">{% if w.status == 'active' %}{{ ui.badge("In progress", "warning") }}{% elif w.status == 'scheduled' %}{{ ui.badge("Scheduled", "info") }}{% elif w.status == 'done' %}{{ ui.badge("Finished", "success") }}{% else %}{{ ui.badge("Cancelled") }}{% endif %}{% if w.notified %} <span class="wy-muted wy-text-sm">members emailed</span>{% endif %}</td>
+<td data-label="Result">{% if w.report %}{% if w.report.unreachable %}<span class="wy-muted">Host never answered; nothing checked</span>{% else %}{{ w.report.running }} of {{ w.report.expected }} already back{% if w.report.restarted %}, started again: {{ w.report.restarted|join(', ') }}{% endif %}{% endif %}{% else %}<span class="wy-muted">—</span>{% endif %}</td>
+<td class="wy-table__actions">{% if w.status in ('scheduled', 'active') %}<form method="post" action="/people/maintenance/{{ w.id }}/cancel"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("End now" if w.status == 'active' else "Cancel", "danger", size="sm", type="submit") }}</form>{% endif %}</td>
+</tr>
+{% else %}
+{{ ui.table_empty(4, "No maintenance windows yet.", icon="wrench") }}
+{% endfor %}
+{% endcall %}
+<div class="wy-server__pad">
+<form method="post" action="/people/maintenance" class="wy-stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ ui.field("starts_at", "Starts (UTC)", type="datetime-local", id="mw-starts", required=True, help="It is " ~ now_utc ~ " UTC now.") }}
+{{ ui.field("minutes", "Length in minutes", type="number", value="30", id="mw-minutes", required=True, extra='min="5" max="1440"') }}
+{{ ui.field("message", "Message", id="mw-message", optional=True, placeholder="Host reboot for a kernel update.", extra='maxlength="300"') }}
+{{ adm.switch_on("notify", "Email every member now", checked=True, help="Sends the date, the message and what to expect. The banner shows from a week ahead either way.") }}
+<div class="wy-row">{{ ui.button("Schedule window", "primary", type="submit") }}</div>
+</form>
+<p class="wy-server__note">While a window is in progress, changes are paused, owner alerts and the scheduled jobs (backups, nightly restarts, auto-sleep) wait, and the reconciler stands down. When it ends, every server that was running at the start is checked and anything not back is started again; you get the tally by email.</p>
+</div>
+{% endcall %}
+</div>
+{% endblock %}

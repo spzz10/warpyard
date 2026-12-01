@@ -1,4 +1,4 @@
-# Warpyard edge — deployed at /etc/caddy/Caddyfile on the edge VPS.
+# Warpyard edge — deployed at /etc/caddy/Caddyfile on warpyard-edge (203.0.113.10).
 #
 # :443 is an SNI passthrough (caddy-l4 `layer4`): a tenant whose VM terminates its own TLS
 # (Instance.tls_passthrough) gets its encrypted stream forwarded straight to VM:443 — the edge
@@ -17,11 +17,27 @@
 	on_demand_tls {
 		ask http://127.0.0.1:9280/authorize
 	}
+	# The terminator only ever hears from layer4 below, which now announces the real client
+	# with PROXY protocol. Without it every request looked like it came from 127.0.0.1: the
+	# control plane's per-IP rate limits were one shared bucket and no log had a client IP
+	# (2026-11-13 audit). Only loopback may speak PROXY protocol to :8443.
+	servers :8443 {
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				allow 127.0.0.1/32
+			}
+			tls
+		}
+	}
 	layer4 {
 		:443 {
 			import /etc/caddy/layer4.d/*.l4
 			route {
-				proxy 127.0.0.1:8443
+				proxy {
+					proxy_protocol v2
+					upstream 127.0.0.1:8443
+				}
 			}
 		}
 	}
@@ -39,14 +55,19 @@
 	redir https://{host}{uri} permanent
 }
 
-# apex — redirect to the dashboard. (If you build a landing page, serve it here
-# instead: root * /etc/caddy/site + file_server.)
+# marketing landing page
 example.com {
 	tls {
 		on_demand
 	}
 	import hardened
-	redir https://app.example.com{uri} permanent
+	root * /etc/caddy/site
+	redir /favicon.ico /favicon.svg 308
+	file_server
+	handle_errors {
+		rewrite * /404.html
+		file_server
+	}
 }
 
 # common typed entry point — send www to the apex
@@ -68,7 +89,29 @@ app.example.com {
 	respond @internal "Not found" 404
 	@static path /static/*
 	header @static Cache-Control "public, max-age=86400"
-	reverse_proxy <control-plane-ip>:8000
+	reverse_proxy 192.0.2.55:8000
+}
+
+# public status page: static files on this box plus the status.json the edge agent writes
+# (edge/warpyard-edge-agent.py StatusBook) — nothing here needs the control plane, so the
+# page stays up, and says so, when the hosting site is unreachable.
+status.example.com {
+	tls {
+		on_demand
+	}
+	import hardened
+	header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+	header X-Content-Type-Options nosniff
+	handle /status.json {
+		root * /var/lib/warpyard-status
+		header Cache-Control no-store
+		file_server
+	}
+	handle {
+		root * /etc/caddy/status
+		header Cache-Control "public, max-age=300"
+		file_server
+	}
 }
 
 # MCP server for AI clients (OAuth-protected). Only the MCP endpoint and its OAuth metadata
@@ -81,7 +124,7 @@ mcp.example.com {
 	import hardened
 	@mcp path /mcp* /.well-known/*
 	handle @mcp {
-		reverse_proxy <control-plane-ip>:8000
+		reverse_proxy 192.0.2.55:8000
 	}
 	handle {
 		redir https://app.example.com{uri} permanent
@@ -126,3 +169,24 @@ mcp.example.com {
 		file_server
 	}
 }
+
+# btc.example.com — Sovereign Bitcoin stack front door (docker sovereign-door on pubapps 198.51.100.50:5500, moved from .210 2026-10-08).
+# Public read-only status page; data via backend poller, no admin surface.
+btc.example.com {
+	tls {
+		on_demand
+	}
+	import hardened
+	reverse_proxy 198.51.100.50:5500
+}
+
+# mempool.example.com — self-hosted mempool.space explorer (docker on btc-node .56:8080).
+# Public read-only block explorer for the sovereign Bitcoin stack.
+mempool.example.com {
+	tls {
+		on_demand
+	}
+	import hardened
+	reverse_proxy 192.0.2.56:8080
+}
+

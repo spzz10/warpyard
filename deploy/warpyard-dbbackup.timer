@@ -1,0 +1,12 @@
+[Unit]
+Description=Nightly Warpyard control-plane Postgres dump (03:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+# run a missed dump right after boot (VM was down at 03:30)
+Persistent=true
+AccuracySec=1min
+Unit=warpyard-dbbackup.service
+
+[Install]
+WantedBy=timers.target

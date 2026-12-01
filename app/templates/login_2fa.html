@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
+{% block title %}Two-factor code — Warpyard{% endblock %}
+{% block content %}
+{% call ui.card() %}
+<div class="wy-auth__head">
+<h1 class="wy-auth__title">Two-factor code</h1>
+<p class="wy-auth__lead">Enter the 6-digit code from your authenticator app{% if codes_left %}, or one of your recovery codes{% endif %}.</p>
+</div>
+{% if error %}{{ ui.notice(error, "danger", extra='role="alert"') }}{% endif %}
+<form class="wy-auth__form" method="post" action="/login/2fa"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ ui.field("code", "Code", id="code", mono=True, autocomplete="one-time-code", required=True, placeholder=("123456 or xxxx-xxxx" if codes_left else "123456"), extra=('inputmode="numeric"' if error else 'inputmode="numeric" autofocus')) }}
+{{ ui.button("Continue", "primary", type="submit", block=True) }}
+</form>
+{% endcall %}
+<p class="wy-auth__links">Lost your device and your recovery codes? Ask the admin at <a href="mailto:{{ contact_email }}">{{ contact_email }}</a> to reset two-factor on your account.</p>
+<p class="wy-auth__links"><a href="/logout">Start over</a></p>
+{% endblock %}

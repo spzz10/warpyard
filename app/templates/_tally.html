@@ -1,3 +1,22 @@
-<div class="cell"><div class="n go">{{ stats.running }}</div><div class="k">Running</div></div>
-<div class="cell"><div class="n">{{ stats.total }}</div><div class="k">Total</div></div>
-<div class="cell"><div class="n">{{ stats.limit }}</div><div class="k">Limit</div></div>
+{#- The account at a glance: quota as rings (servers, vCPUs, disk) and how the servers are doing.
+    Wrapped by #tally on the dashboard and refreshed out of band by the 3 s poll (_grid_live.html). -#}
+{%- macro ring(label, used, limit, unit="") -%}
+{%- set pct = (used / limit * 100) if limit else 0 -%}
+{%- set shown = ([pct, 100]|min)|round|int -%}
+<div class="wy-ring-stat{% if pct > 100 %} wy-ring-stat--over{% elif pct >= 80 %} wy-ring-stat--warn{% endif %}">
+<svg class="wy-ring" viewBox="0 0 36 36" role="img" aria-label="{{ label }}: {{ used }} of {{ limit }}{% if unit %} {{ unit }}{% endif %}"><circle class="wy-ring__track" cx="18" cy="18" r="15.9155" fill="none"/><circle class="wy-ring__fill" cx="18" cy="18" r="15.9155" fill="none" pathLength="100" stroke-dasharray="{{ shown }} 100" transform="rotate(-90 18 18)"/></svg>
+<div class="wy-ring-stat__text"><span class="wy-ring-stat__value">{{ used }}<span class="wy-ring-stat__of"> of {{ limit }}{% if unit %} {{ unit }}{% endif %}</span></span><span class="wy-ring-stat__label">{{ label }}</span></div>
+</div>
+{%- endmacro %}
+<div class="wy-overview__rings">
+{{ ring("Servers", stats.total, stats.limit) }}
+{% if stats.vcpus_limit is defined %}{{ ring("vCPUs", stats.vcpus_used, stats.vcpus_limit) }}{% endif %}
+{% if stats.disk_limit_gb is defined %}{{ ring("Disk", stats.disk_used_gb, stats.disk_limit_gb, unit="GB") }}{% endif %}
+</div>
+{%- if stats.total %}
+<dl class="wy-overview__counts">
+<div class="wy-count wy-count--running"><dt>Running</dt><dd>{{ stats.running }}</dd></div>
+{%- if stats.sleeping is defined %}<div class="wy-count wy-count--sleeping"><dt>Asleep</dt><dd>{{ stats.sleeping }}</dd></div>{% endif %}
+{%- if stats.attention is defined and stats.attention %}<div class="wy-count wy-count--attention"><dt>Needs attention</dt><dd>{{ stats.attention }}</dd></div>{% endif %}
+</dl>
+{%- endif %}

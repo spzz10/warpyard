@@ -24,7 +24,7 @@ class _StubClient:
     def __init__(self, role: str = "config"):
         _StubClient.roles.append(role)
 
-    def vm_rrddata(self, vmid: int, timeframe: str = "hour") -> list[dict]:
+    def vm_rrddata(self, vmid: int, timeframe: str = "hour", vt: str = "qemu") -> list[dict]:
         return _StubClient.rows
 
 

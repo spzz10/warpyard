@@ -3,8 +3,12 @@ Description=Warpyard edge agent (pull routes, render Caddy, manage forwards)
 After=network.target caddy.service
 
 [Service]
-Environment=WARPYARD_CP_URL=http://<control-plane-ip>:8000
-Environment=WARPYARD_EDGE_TOKEN=<EDGE_SYNC_TOKEN from the control plane .env>
+# /etc/warpyard-edge.env holds WARPYARD_EDGE_TOKEN (and any overrides) — NOT in git.
+# The live unit predates this file and embeds the token inline; migrate it to this
+# layout on the next edge deploy (create the env file, chmod 600, swap the unit).
+EnvironmentFile=/etc/warpyard-edge.env
+Environment=WARPYARD_CP_URL=http://192.0.2.55:8000
+Environment=WARPYARD_CP_PROXY=192.0.2.55:8000
 Environment=WARPYARD_POLL=15
 ExecStart=/usr/bin/python3 /usr/local/bin/warpyard-edge-agent
 Restart=always

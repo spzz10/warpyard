@@ -1,0 +1,7 @@
+# Convenience handle: `systemctl restart warpyard-workers.target` restarts every enabled
+# warpyard-worker@N instance (they are PartOf= this target).
+[Unit]
+Description=Warpyard job workers (all warpyard-worker@N instances)
+
+[Install]
+WantedBy=multi-user.target

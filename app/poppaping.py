@@ -108,6 +108,21 @@ def ensure_email_channel(api_key: str, email: str) -> str | None:
     return str(ch_id) if ch_id else None
 
 
+def pause_monitor(api_key: str, monitor_id: str) -> None:
+    """Best-effort pause — already-paused (400) or already-gone (404) is success."""
+    r = _request("POST", f"{_base()}/api/v1/monitors/{monitor_id}/pause", api_key)
+    if r.status_code >= 400 and r.status_code not in (400, 404):
+        raise PoppaPingError(f"PoppaPing: {_err_detail(r)}")
+
+
+def resume_monitor(api_key: str, monitor_id: str) -> None:
+    """Best-effort resume — already-active (400) or already-gone (404) is success.
+    403 = plan limit reached on resume; the monitor stays paused (surfaced as an error)."""
+    r = _request("POST", f"{_base()}/api/v1/monitors/{monitor_id}/resume", api_key)
+    if r.status_code >= 400 and r.status_code not in (400, 404):
+        raise PoppaPingError(f"PoppaPing: {_err_detail(r)}")
+
+
 def delete_monitor(api_key: str, monitor_id: str) -> None:
     """Best-effort delete — a monitor already gone (404) is success."""
     r = _request("DELETE", f"{_base()}/api/v1/monitors/{monitor_id}", api_key)

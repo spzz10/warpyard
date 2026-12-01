@@ -1,0 +1,210 @@
+{#-
+  /_design/mock/server: the server detail page as Phase 3 will build it, from macros and contract
+  classes only, inside the provisional shell (design/DESIGN-SYSTEM.md section 8). Static data:
+  web-1 from app/routes/design.py. The tabs keep the product's data-tab keys (access, metrics,
+  monitoring, domains, addons, snapshots, backups, activity) so the existing #hash links still
+  land on the right pane. Dialogs sit after the tabs, outside every pane, so a hidden pane never
+  hides a dialog.
+-#}
+{% extends "design/_base.html" %}
+{% import "components/ui.html" as ui with context %}
+{% import "components/shell.html" as shell with context %}
+{% block title %}{{ server.label }}{% endblock %}
+{% block frame %}
+{% call shell.shell(active="servers", breadcrumbs=[("Servers", "/_design/mock/servers"), (server.label, None)], groups=nav) %}
+{%- set ssh_command = "ssh -p " ~ server.ssh_port ~ " root@" ~ settings.EDGE_HOST %}
+{%- set transfer_used = server.transfer.in_gb + server.transfer.out_gb %}
+<header class="wy-page-header">
+<div class="wy-page-header__text">
+<h1 class="wy-page-header__title">{{ server.label }} {{ ui.status_badge(server.status) }}</h1>
+<p class="wy-page-header__desc">{{ server.plan }}, {{ server.image }}, created <time datetime="{{ server.created_at }}" title="{{ when(server.created_at) }}">{{ ago(server.created_at) }}</time>.</p>
+</div>
+<div class="wy-page-header__actions">
+<form method="post" action="/servers/{{ server.id }}/stop"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Power off", type="submit", icon="power-off") }}</form>
+<form method="post" action="/servers/{{ server.id }}/reboot"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Reboot", type="submit", icon="rotate-cw") }}</form>
+{{ ui.button("Open console", "primary", icon="square-terminal", href="/servers/" ~ server.id ~ "/console") }}
+{%- call ui.menu(label="More actions") %}
+{{ ui.menu_item("Resize", icon="sliders-horizontal", extra='data-wy-open="wy-resize"') }}
+{{ ui.menu_item("Rebuild", icon="refresh-cw", extra='data-wy-open="wy-rebuild"') }}
+{{ ui.menu_sep() }}
+{{ ui.menu_form_item("Delete", "/servers/" ~ server.id ~ "/destroy", icon="trash-2", danger=True, confirm_dialog="wy-delete") }}
+{%- endcall %}
+</div>
+</header>
+
+{{ ui.tabs("server", [
+  {"id": "access", "label": "Overview"},
+  {"id": "metrics", "label": "Metrics"},
+  {"id": "monitoring", "label": "Monitoring"},
+  {"id": "domains", "label": "Domains", "count": server.domains|length},
+  {"id": "addons", "label": "Add-ons"},
+  {"id": "snapshots", "label": "Snapshots", "count": server.snapshots|length},
+  {"id": "backups", "label": "Backups", "count": server.backup_count},
+  {"id": "activity", "label": "Activity"}
+], "access", label="Server sections") }}
+
+{% call ui.tabpanel("access", "server", "access") %}
+<div class="wy-stack">
+{% call ui.card("Details") %}
+{% call ui.kv() %}
+{% call ui.kv_row("Hostname") %}<span class="wy-row"><a class="wy-mono" href="https://{{ server.hostname }}">{{ server.hostname }}</a>{{ ui.icon_button("copy", "Copy hostname", size="sm", extra='data-wy-copy data-copy="' ~ server.hostname ~ '"') }}</span>{% endcall %}
+{{ ui.kv_row("Private IP", server.ipv4, mono=True) }}
+{{ ui.kv_row("Plan", server.plan, note=server.vcpus ~ " vCPU, " ~ (server.memory_mb // 1024) ~ " GB memory, " ~ server.disk_gb ~ " GB disk. Resize from the menu.") }}
+{{ ui.kv_row("Image", server.image) }}
+{% call ui.kv_row("SSH") %}{{ ui.command(ssh_command) }}{% endcall %}
+{% call ui.kv_row("Created") %}<time datetime="{{ server.created_at }}" title="{{ when(server.created_at) }}">{{ ago(server.created_at) }}</time>{% endcall %}
+{% endcall %}
+{% endcall %}
+{% call ui.card("Usage") %}
+<div class="wy-stack">
+{% call ui.stat_row() %}
+{{ ui.stat("Transfer used", transfer_used ~ " GB", delta="of " ~ server.transfer.limit_gb ~ " GB this month") }}
+{{ ui.stat("Uptime", ago(server.created_at)|replace(" ago", "")) }}
+{{ ui.stat("Snapshots", server.snapshots|length) }}
+{{ ui.stat("Backups", server.backup_count, delta="last one " ~ ago(server.last_backup_at)) }}
+{% endcall %}
+{{ ui.quota("Transfer", transfer_used, server.transfer.limit_gb, unit="GB") }}
+</div>
+{% endcall %}
+</div>
+{% endcall %}
+
+{% call ui.tabpanel("metrics", "server", "access") %}
+{% set range_control %}<div class="wy-segmented" role="group" aria-label="Range">{{ ui.button("Hour", "ghost", extra='aria-pressed="true"') }}{{ ui.button("Day", "ghost", extra='aria-pressed="false"') }}{{ ui.button("Week", "ghost", extra='aria-pressed="false"') }}</div>{% endset %}
+{% call ui.card("Metrics", actions_html=range_control) %}
+<div class="wy-card-grid" aria-busy="true">
+{% call ui.card("CPU") %}{{ ui.skeleton("block") }}{{ ui.skeleton("text", 1, width=40) }}{% endcall %}
+{% call ui.card("Memory") %}{{ ui.skeleton("block") }}{{ ui.skeleton("text", 1, width=40) }}{% endcall %}
+</div>
+{% endcall %}
+{% endcall %}
+
+{% call ui.tabpanel("monitoring", "server", "access") %}
+{% call ui.card("Monitors", flush=True) %}
+{% call ui.table([{"label": "Check", "key": "check"}, {"label": "Status", "key": "status"}, {"label": "Last result", "key": "last"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Monitors") %}
+{{ ui.table_empty(4, "No monitors on this server yet.", "Add a monitor", "/account#monitoring", icon="gauge") }}
+{% endcall %}
+{% endcall %}
+{% endcall %}
+
+{% call ui.tabpanel("domains", "server", "access") %}
+<div class="wy-stack">
+{% call ui.card("Add a custom domain") %}
+<form method="post" action="/servers/{{ server.id }}/domains" class="wy-stack wy-stack--tight"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ ui.field("hostname", "Hostname", placeholder="blog.example.com", mono=True, required=True, help="Point a CNAME at " ~ server.hostname ~ " first. A certificate is issued once the record resolves.") }}
+<div class="wy-row">{{ ui.button("Add domain", "primary", type="submit", icon="plus") }}</div>
+</form>
+{% endcall %}
+{% call ui.card("Domains", flush=True) %}
+{% call ui.table([{"label": "Hostname", "key": "hostname"}, {"label": "Kind", "key": "kind"}, {"label": "Status", "key": "status"}, {"label": "TLS", "key": "tls"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Domains") %}
+{%- for d in server.domains %}
+<tr>
+<td data-label="Hostname"><span class="wy-row"><a class="wy-mono" href="https://{{ d.hostname }}">{{ d.hostname }}</a>{{ ui.icon_button("copy", "Copy " ~ d.hostname, size="sm", extra='data-wy-copy data-copy="' ~ d.hostname ~ '"') }}</span></td>
+<td data-label="Kind">{{ "Platform" if d.kind == "platform" else "Custom" }}</td>
+<td data-label="Status">{% if d.status == "active" %}{{ ui.badge("Active", "success") }}{% else %}{{ ui.badge("Waiting for DNS", "warning") }}{% endif %}</td>
+<td data-label="TLS">{% if d.status == "active" %}{{ ui.badge("Issued", "success", dot=False, icon="lock") }}{% else %}{{ ui.badge("Pending") }}{% endif %}</td>
+<td class="wy-table__actions">{% if d.kind == "custom" %}{% call ui.menu(label="Actions for " ~ d.hostname) %}{{ ui.menu_form_item("Check DNS", "/servers/" ~ server.id ~ "/domains/check", icon="refresh-cw") }}{{ ui.menu_sep() }}{{ ui.menu_form_item("Remove", "/servers/" ~ server.id ~ "/domains/remove", icon="trash-2", danger=True) }}{% endcall %}{% endif %}</td>
+</tr>
+{%- endfor %}
+{% endcall %}
+{% endcall %}
+</div>
+{% endcall %}
+
+{% call ui.tabpanel("addons", "server", "access") %}
+<div class="wy-stack">
+{% call ui.card("Docker") %}
+<div class="wy-stack wy-stack--tight">
+<p>Installs Docker Engine and Compose on the server. Run it once over SSH.</p>
+{{ ui.code("curl -fsSL " ~ settings.PUBLIC_URL ~ "/setup.sh | bash -s docker", lang="bash", id="wy-addon-docker") }}
+</div>
+{% endcall %}
+{% call ui.card("Push to deploy") %}
+<div class="wy-stack wy-stack--tight">
+<p>Installs the receiver, then every push to <code>main</code> builds and restarts the app.</p>
+{{ ui.code("curl -fsSL " ~ settings.PUBLIC_URL ~ "/setup.sh | bash -s pushdeploy", lang="bash", id="wy-addon-pushdeploy") }}
+<p>From your project:</p>
+{{ ui.code("git remote add warpyard ssh://root@" ~ settings.EDGE_HOST ~ ":" ~ server.ssh_port ~ "/srv/app.git\ngit push warpyard main", lang="bash", id="wy-addon-remote") }}
+</div>
+{% endcall %}
+</div>
+{% endcall %}
+
+{% call ui.tabpanel("snapshots", "server", "access") %}
+{% set snapshot_actions %}{{ ui.button("Take snapshot", "primary", size="sm", icon="camera", extra='data-wy-open="wy-snapshot"') }}{% endset %}
+{% call ui.card("Snapshots", actions_html=snapshot_actions, flush=True) %}
+{% call ui.table([{"label": "Name", "key": "name", "sort": "none"}, {"label": "Description", "key": "description"}, {"label": "Created", "key": "created", "sort": "descending"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Snapshots") %}
+{%- for sn in server.snapshots %}
+<tr>
+<td data-label="Name" class="wy-mono">{{ sn.name }}</td>
+<td data-label="Description">{{ sn.description }}</td>
+<td data-label="Created"><time datetime="{{ sn.created_at }}" title="{{ when(sn.created_at) }}">{{ ago(sn.created_at) }}</time></td>
+<td class="wy-table__actions">{% call ui.menu(label="Actions for " ~ sn.name) %}{{ ui.menu_form_item("Restore", "/servers/" ~ server.id ~ "/snapshots/restore", icon="history") }}{{ ui.menu_sep() }}{{ ui.menu_form_item("Delete", "/servers/" ~ server.id ~ "/snapshots/delete", icon="trash-2", danger=True, confirm_dialog="wy-delete-snapshot", extra='data-wy-name="' ~ sn.name ~ '"') }}{% endcall %}</td>
+</tr>
+{%- endfor %}
+{% endcall %}
+{% endcall %}
+{% endcall %}
+
+{% call ui.tabpanel("backups", "server", "access") %}
+{% set backup_actions %}{{ ui.button("Restore from backup", size="sm", icon="history") }}{% endset %}
+{% call ui.card("Backups", actions_html=backup_actions) %}
+<div class="wy-stack">
+<form method="post" action="/servers/{{ server.id }}/backups"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.switch("enabled", "Nightly backups", checked=server.backups, help="Runs at 03:00 UTC. The last seven are kept.") }}</form>
+{% call ui.kv() %}
+{% call ui.kv_row("Last backup") %}<time datetime="{{ server.last_backup_at }}" title="{{ when(server.last_backup_at) }}">{{ ago(server.last_backup_at) }}</time>{% endcall %}
+{{ ui.kv_row("Retained", server.backup_count ~ " of 7") }}
+{{ ui.kv_row("Size", "8.2 GB", mono=True) }}
+{% endcall %}
+</div>
+{% endcall %}
+{% endcall %}
+
+{% call ui.tabpanel("activity", "server", "access") %}
+{% call ui.card("Activity", flush=True) %}
+{% call ui.table([{"label": "When", "key": "when", "sort": "descending"}, {"label": "Event", "key": "event"}, {"label": "Details", "key": "detail"}], caption="Recent activity") %}
+{%- for ev in server.activity %}
+<tr><td data-label="When"><time datetime="{{ ev.at }}" title="{{ when(ev.at) }}">{{ ago(ev.at) }}</time></td><td data-label="Event">{{ ev.event }}</td><td data-label="Details">{{ ev.detail }}</td></tr>
+{%- endfor %}
+{% endcall %}
+{% endcall %}
+{% endcall %}
+
+{% call ui.dialog("wy-resize", "Resize " ~ server.label) %}
+<form method="post" action="/servers/{{ server.id }}/resize"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{% call ui.dialog_body() %}
+<p>The disk can grow, not shrink. The server restarts to apply the new plan.</p>
+<div class="wy-option-grid">
+{{ ui.option("plan", "wy-1-1", "Warpyard 1GB", meta="1 vCPU, 1 GB, 20 GB", disabled=True, tag="Smaller disk") }}
+{{ ui.option("plan", "wy-2-2", "Warpyard 2GB", meta="2 vCPU, 2 GB, 40 GB", checked=True, tag="Current") }}
+{{ ui.option("plan", "wy-2-4", "Warpyard 4GB", meta="2 vCPU, 4 GB, 80 GB") }}
+{{ ui.option("plan", "wy-4-8", "Warpyard 8GB", meta="4 vCPU, 8 GB, 160 GB") }}
+</div>
+{% endcall %}
+{% call ui.dialog_footer() %}{{ ui.button("Cancel", extra="data-wy-close") }}{{ ui.button("Resize", "primary", type="submit") }}{% endcall %}
+</form>
+{% endcall %}
+
+{% call ui.dialog("wy-rebuild", "Rebuild " ~ server.label) %}
+<form method="post" action="/servers/{{ server.id }}/rebuild"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{% call ui.dialog_body() %}
+<p>Rebuilding replaces the disk with a fresh image. Everything on it is lost; snapshots and backups stay.</p>
+{{ ui.select("image", "Image", [("ubuntu-24.04", "Ubuntu 24.04 LTS"), ("debian-12", "Debian 12"), ("wordpress", "WordPress")], selected=server.image_slug) }}
+{% endcall %}
+{% call ui.dialog_footer() %}{{ ui.button("Cancel", extra="data-wy-close") }}{{ ui.button("Rebuild", "danger-primary", type="submit") }}{% endcall %}
+</form>
+{% endcall %}
+
+{% call ui.dialog("wy-snapshot", "Take a snapshot") %}
+<form method="post" action="/servers/{{ server.id }}/snapshots"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{% call ui.dialog_body() %}
+{{ ui.field("snapname", "Name", placeholder="before-upgrade", mono=True, required=True, help="Letters, numbers and hyphens. The server keeps running.") }}
+{% endcall %}
+{% call ui.dialog_footer() %}{{ ui.button("Cancel", extra="data-wy-close") }}{{ ui.button("Take snapshot", "primary", type="submit") }}{% endcall %}
+</form>
+{% endcall %}
+
+{{ ui.confirm_dialog("wy-delete", "Delete " ~ server.label, "This permanently deletes the server and its disk. Backups and snapshots go with it.", "/servers/" ~ server.id ~ "/destroy", confirm_label="Delete server", type_name=server.label) }}
+{{ ui.confirm_dialog("wy-delete-snapshot", "Delete snapshot", "The snapshot is removed from the host. The server keeps running.", "/servers/" ~ server.id ~ "/snapshots/delete", confirm_label="Delete snapshot") }}
+{% endcall %}
+{% endblock %}

@@ -1,0 +1,13 @@
+[Unit]
+Description=Warpyard: refresh OS golden templates from upstream cloud images
+Documentation=file:/root/wy-os-image/refresh.sh
+After=network-online.target pve-guests.service pve-cluster.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/wy-os-image
+ExecStart=/root/wy-os-image/refresh.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=8h

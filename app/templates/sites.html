@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
+{% set nav = 'sites' %}
+{% block title %}Sites & tunnels — Warpyard{% endblock %}
+{% block content %}
+{{ ui.page_header("Sites & tunnels", description="Public addresses that don't need a server of their own.") }}
+<div class="wy-stack">
+{% if err %}{{ ui.notice(err, "danger", extra='role="alert"') }}{% endif %}
+{#- ── Static sites ── -#}
+{% call ui.card("Static sites", flush=True) %}
+{% call ui.table([{"label": "Address", "key": "address"}, {"label": "Content", "key": "content"}, {"label": "Updated", "key": "updated"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Static sites") %}
+{% for x in sites %}
+<tr>
+<td data-label="Address"><a class="wy-mono" href="{{ x.url }}" target="_blank" rel="noopener">{{ x.hostname }}</a></td>
+<td data-label="Content">{{ x.files }} file{{ 's' if x.files != 1 }}, {% if x.size_bytes < 1000000 %}{{ (x.size_bytes / 1000)|round(0, 'ceil')|int }} KB{% else %}{{ '%.1f'|format(x.size_bytes / 1000000) }} MB{% endif %}</td>
+<td data-label="Updated"><span class="wy-mono wy-text-xs">{{ x.updated_at[:16]|replace('T', ' ') }} UTC</span></td>
+<td class="wy-table__actions"><form method="post" action="/sites/{{ x.name }}/delete"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Delete", "danger", size="sm", type="submit") }}</form></td>
+</tr>
+{% else %}
+{{ ui.table_empty(4, "No sites yet.", icon="globe") }}
+{% endfor %}
+{% endcall %}
+<div class="wy-server__pad">
+{% if sites_on %}
+<form hx-post="/sites" hx-encoding="multipart/form-data" hx-swap="none" class="wy-server__form">
+{{ ui.field("name", "Site name", id="site-name", placeholder="myblog", mono=True, required=True, autocomplete="off") }}
+{{ ui.field("bundle", "Zipped folder", type="file", id="site-bundle", required=True, extra='accept=".zip,application/zip"') }}
+{{ ui.button("Publish", "primary", type="submit", icon="cloud-upload") }}
+</form>
+<p class="wy-server__note">Zip the folder that holds your <span class="wy-mono">index.html</span> and upload it: it goes live at <span class="wy-mono">https://&lt;name&gt;.{{ base_domain }}</span> in about half a minute, with HTTPS, and no server to run. Publish again under the same name to replace it. Up to {{ max_sites }} sites, {{ site_max_mb }} MB each; plain files only (HTML, CSS, JavaScript, images).</p>
+{% else %}
+<p class="wy-server__note">Static sites aren't available on this platform.</p>
+{% endif %}
+</div>
+{% endcall %}
+{#- ── Site history: earlier versions that can be made current again ── -#}
+{%- if site_history %}
+{% call ui.card("Site history", flush=True, id="site-history") %}
+{% call ui.table([{"label": "Site", "key": "site"}, {"label": "Was live from", "key": "published"}, {"label": "Content", "key": "content"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Earlier versions of your static sites") %}
+{%- for x in sites %}{% for v in site_history.get(x.name, []) %}
+<tr>
+<td data-label="Site" class="wy-mono">{{ x.name }}</td>
+<td data-label="Was live from"><span class="wy-mono wy-text-xs">{{ v.published_at[:19]|replace('T', ' ') }} UTC</span></td>
+<td data-label="Content">{{ v.files }} file{{ 's' if v.files != 1 }}, {% if v.size_bytes < 1000000 %}{{ (v.size_bytes / 1000)|round(0, 'ceil')|int }} KB{% else %}{{ '%.1f'|format(v.size_bytes / 1000000) }} MB{% endif %}</td>
+<td class="wy-table__actions"><form method="post" action="/sites/{{ x.name }}/versions/{{ v.id }}/rollback"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Make current", size="sm", type="submit", icon="history") }}</form></td>
+</tr>
+{%- endfor %}{% endfor %}
+{% endcall %}
+<div class="wy-server__pad"><p class="wy-server__note">Publishing keeps the last 3 earlier versions of each site. Making one current puts it back live in about half a minute; the version it replaces moves into this list, so you can switch back.</p></div>
+{% endcall %}
+{%- endif %}
+{#- ── Tunnels ── -#}
+{% call ui.card("Tunnels", flush=True) %}
+{% call ui.table([{"label": "Address", "key": "address"}, {"label": "Run on your computer", "key": "command"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Tunnels") %}
+{% for t in tunnels %}
+<tr>
+<td data-label="Address"><a class="wy-mono" href="{{ t.url }}" target="_blank" rel="noopener">{{ t.hostname }}</a></td>
+<td data-label="Run on your computer">{{ ui.command(t.command) }}</td>
+<td class="wy-table__actions"><form method="post" action="/tunnels/{{ t.id }}/delete"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Delete", "danger", size="sm", type="submit") }}</form></td>
+</tr>
+{% else %}
+{{ ui.table_empty(3, "No tunnels yet.", icon="network") }}
+{% endfor %}
+{% endcall %}
+<div class="wy-server__pad">
+{% if gateway_on %}
+<form method="post" action="/tunnels" class="wy-server__form"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ ui.field("name", "Tunnel name", id="tunnel-name", placeholder="myapp", mono=True, required=True, autocomplete="off") }}
+{{ ui.button("Create tunnel", "primary", type="submit", icon="plus") }}
+</form>
+<p class="wy-server__note">A tunnel puts a port on your own computer at <span class="wy-mono">https://&lt;name&gt;.{{ base_domain }}</span> for as long as the command is running. Change <span class="wy-mono">3000</span> to the port your app listens on. It signs you in with an SSH key from <a href="/account#access">your account</a>{% if not has_keys %} (add one first){% endif %}; up to {{ max_tunnels }} tunnels.</p>
+{% else %}
+<p class="wy-server__note">Tunnels aren't available on this platform.</p>
+{% endif %}
+</div>
+{% endcall %}
+</div>
+{% endblock %}

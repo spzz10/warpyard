@@ -1,25 +1,27 @@
 {% extends "base.html" %}
-{% block title %}Create your account — Warpyard{% endblock %}
+{% import "components/ui.html" as ui with context %}
+{% block title %}Accept your invite — Warpyard{% endblock %}
 {% block content %}
-<div class="panel" style="margin-top:6vh">
-  <div class="brand" style="justify-content:center; margin-bottom:.3rem">
-    <span class="mark" style="font-size:1.8rem">Warpyard</span>
-  </div>
-  {% if not invite %}
-    <p style="text-align:center; color:var(--muted); margin:1rem 0">This invite has already been used or doesn't exist. Ask an admin for a new one.</p>
-    <div class="btn-row"><a class="btn ghost" href="/login" style="width:100%; text-align:center">Back to sign in</a></div>
-  {% else %}
-    <p style="text-align:center; color:var(--muted); margin:.2rem 0 1.4rem">You've been invited. Create your account.</p>
-    {% if error %}<div class="err">{{ error }}</div>{% endif %}
-    <form method="post" action="/join/{{ token }}">
-      <label class="fld" for="email">Your email</label>
-      <input id="email" name="email" type="email" autocomplete="email" required autofocus
-        {% if invite.email %}value="{{ invite.email }}" readonly{% endif %}>
-      <label class="fld" for="password">Choose a password</label>
-      <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" required>
-      <p style="color:var(--dim); font-size:.76rem; margin:.35rem 0 0">At least 8 characters.</p>
-      <div class="btn-row"><button class="btn primary" type="submit" style="width:100%">Create account</button></div>
-    </form>
-  {% endif %}
+{% call ui.card() %}
+<div class="wy-auth__head">
+<h1 class="wy-auth__title">Accept your invite</h1>
+{% if invite %}<p class="wy-auth__lead">You have been invited to Warpyard. Create your account.</p>{% endif %}
 </div>
+{% if not invite %}
+{% call ui.notice(tone="danger", extra='role="alert"') %}This invite has already been used or doesn't exist. Contact <a href="mailto:{{ contact_email }}">{{ contact_email }}</a> for a new one.{% endcall %}
+{{ ui.button("Go to sign in", href="/login", block=True) }}
+{% else %}
+{% if error %}{{ ui.notice(error, "danger", extra='role="alert"') }}{% endif %}
+<div>
+<h2 class="wy-auth__heading">Expectations</h2>
+<div class="wy-prose wy-prose--sm wy-prose--muted">{% include "_expectations.html" %}</div>
+</div>
+<form class="wy-auth__form" method="post" action="/join/{{ token }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+{{ ui.checkbox("accept", "I have read the expectations", checked=accepted, value="on", extra="required") }}
+{{ ui.field("email", "Email", id="email", type="email", value=(email or invite.email or ""), autocomplete="email", required=True, extra=("readonly" if invite.email else "")) }}
+{{ ui.field("password", "Password", id="password", type="password", autocomplete="new-password", required=True, help="At least 8 characters.", extra='minlength="8"') }}
+{{ ui.button("Create account", "primary", type="submit", block=True) }}
+</form>
+{% endif %}
+{% endcall %}
 {% endblock %}

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# First-boot bootstrap for the Warpyard k3s image: installs single-node k3s (official
+# get.k3s.io script, stable channel) with TLS SANs for the server's public name + private IP,
+# waits for the node to go Ready, applies a placeholder Deployment+Ingress so the server URL
+# isn't a blank 404, and writes /root/CREDENTIALS.txt + /root/kubeconfig.yaml.
+# Idempotent: later boots just make sure k3s is up. Must NEVER fail the boot — errors are
+# logged to /var/log/warpyard-k3s.log, not raised.
+set -u
+LOG=/var/log/warpyard-k3s.log
+exec >>"$LOG" 2>&1
+echo "== warpyard-k3s-install $(date -u +%FT%TZ)"
+MARK=/var/lib/warpyard/k3s.done
+DOMAIN=example.com
+CHANNEL="${INSTALL_K3S_CHANNEL:-stable}"
+
+if [ -f "$MARK" ]; then
+  systemctl is-active --quiet k3s || systemctl start k3s || true
+  exit 0
+fi
+
+host="$(hostname -s)"
+fqdn="$(hostname -f 2>/dev/null || true)"
+case "$fqdn" in *.*) ;; *) fqdn="$host.$DOMAIN" ;; esac
+ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+
+# cloud-init may still be bringing the NIC up — wait for the installer host to answer
+for _ in $(seq 1 60); do
+  curl -fsSI --max-time 10 https://get.k3s.io >/dev/null 2>&1 && break
+  sleep 5
+done
+
+echo "→ installing k3s ($CHANNEL) with --tls-san $fqdn --tls-san ${ip:-?}"
+sans=(--tls-san "$fqdn")
+[ -n "$ip" ] && sans+=(--tls-san "$ip")
+if ! curl -sfL https://get.k3s.io | INSTALL_K3S_CHANNEL="$CHANNEL" sh -s - server "${sans[@]}" --write-kubeconfig-mode 0600; then
+  echo "k3s install failed (will retry next boot)"
+  exit 0
+fi
+
+echo "→ waiting for the node to be Ready"
+for _ in $(seq 1 120); do
+  kubectl get nodes --no-headers 2>/dev/null | grep -q ' Ready' && break
+  sleep 5
+done
+kubectl get nodes || true
+
+echo "→ placeholder site (Traefik ingress on :80/:443)"
+for _ in $(seq 1 60); do
+  kubectl apply -f /opt/warpyard-k3s/placeholder.yaml && break
+  sleep 5
+done
+
+# kubeconfig for use from the user's own machine: same creds, public name instead of
+# 127.0.0.1. The API is reachable through the edge on a per-server forwarded port (the
+# server page shows it as <name>.example.com:<port>) — the VM can't know that port, so the
+# user swaps ':6443' for it after copying the file.
+sed "s#https://127.0.0.1:6443#https://$fqdn:6443#" /etc/rancher/k3s/k3s.yaml >/root/kubeconfig.yaml
+chmod 600 /root/kubeconfig.yaml
+cat >/root/CREDENTIALS.txt <<TXT
+k3s (single-node Kubernetes) on $fqdn
+
+On this server:   kubectl is ready (kubeconfig /etc/rancher/k3s/k3s.yaml).
+From your machine:
+  scp -P <ssh port> root@edge.example.com:/root/kubeconfig.yaml ~/.kube/$host.yaml
+  then edit ~/.kube/$host.yaml: set  server: https://<the API endpoint shown on your server page>
+  (it looks like $fqdn:3xxxx — that public port replaces :6443)
+  export KUBECONFIG=~/.kube/$host.yaml && kubectl get nodes
+
+Ingress: Traefik listens on :80/:443, so any Ingress you create is served at https://$fqdn/
+The placeholder page lives in namespace wy-placeholder — delete it when you deploy your own:
+  kubectl delete namespace wy-placeholder
+Logs of this bootstrap: /var/log/warpyard-k3s.log
+TXT
+chmod 600 /root/CREDENTIALS.txt
+mkdir -p "$(dirname "$MARK")"
+touch "$MARK"
+echo "✓ done"
+exit 0

@@ -51,19 +51,21 @@ Restart=on-failure
 WantedBy=multi-user.target
 EOF
 
-cat > /etc/systemd/system/warpyard-worker.service <<'EOF'
-[Unit]
-Description=Warpyard provisioning worker
-After=network.target postgresql.service
-[Service]
-User=warpyard
-WorkingDirectory=/opt/warpyard
-EnvironmentFile=/opt/warpyard/.env.local
-ExecStart=/opt/warpyard/.venv/bin/python -m app.jobs.worker
-Restart=always
-[Install]
-WantedBy=multi-user.target
-EOF
+# Workers: N instances of the template unit (deploy/warpyard-worker@.service). The
+# legacy single warpyard-worker.service is retired — remove it if an older provision
+# left it behind, otherwise it would run a third, unnumbered worker.
+WORKER_INSTANCES="${WORKER_INSTANCES:-2}"
+if [ -f /etc/systemd/system/warpyard-worker.service ]; then
+  systemctl disable --now warpyard-worker.service 2>/dev/null || true
+  rm -f /etc/systemd/system/warpyard-worker.service
+fi
+install -m 644 /opt/warpyard/deploy/warpyard-worker@.service /etc/systemd/system/warpyard-worker@.service
+install -m 644 /opt/warpyard/deploy/warpyard-workers.target /etc/systemd/system/warpyard-workers.target
+
+# Nightly control-plane DB dump (docs/BACKUPS.md): script stays in the repo, units copied.
+install -d -o warpyard -g warpyard -m 700 /var/backups/warpyard
+install -m 644 /opt/warpyard/deploy/warpyard-dbbackup.service /etc/systemd/system/warpyard-dbbackup.service
+install -m 644 /opt/warpyard/deploy/warpyard-dbbackup.timer /etc/systemd/system/warpyard-dbbackup.timer
 
 cat > /etc/systemd/system/warpyard-reconciler.service <<'EOF'
 [Unit]
@@ -88,13 +90,17 @@ WantedBy=timers.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now warpyard-api warpyard-worker warpyard-reconciler.timer
+WORKER_UNITS=""
+for i in $(seq 1 "$WORKER_INSTANCES"); do WORKER_UNITS="$WORKER_UNITS warpyard-worker@$i"; done
+# shellcheck disable=SC2086
+systemctl enable --now warpyard-api warpyard-workers.target $WORKER_UNITS warpyard-reconciler.timer warpyard-dbbackup.timer
 
 # --- firewall: API reachable on LAN; SSH ---
 ufw allow 22/tcp >/dev/null
-# LAN_SUBNET = the management subnet allowed to reach the API/dashboard directly
-ufw allow from "${LAN_SUBNET:-10.0.0.0/8}" to any port 8000 proto tcp >/dev/null
+ufw allow from 192.0.2.0/24 to any port 8000 proto tcp >/dev/null
 ufw --force enable >/dev/null
 
 echo "provisioned. services:"
-systemctl is-active warpyard-api warpyard-worker postgresql
+# shellcheck disable=SC2086
+systemctl is-active warpyard-api $WORKER_UNITS postgresql
+systemctl list-timers --no-pager warpyard-dbbackup.timer warpyard-reconciler.timer

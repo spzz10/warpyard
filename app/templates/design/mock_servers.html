@@ -1,0 +1,66 @@
+{#-
+  /_design/mock/servers: the servers list as Phase 3 will build it, from macros and contract
+  classes only, inside the provisional shell (design/DESIGN-SYSTEM.md section 8). Static data:
+  the nine seed servers from app/routes/design.py. One shared type-the-name confirm dialog serves
+  every row's Delete item: the item carries data-wy-name and data-wy-action and wy.js fills the
+  dialog in when it opens.
+-#}
+{% extends "design/_base.html" %}
+{% import "components/ui.html" as ui with context %}
+{% import "components/shell.html" as shell with context %}
+{% block title %}Servers{% endblock %}
+{% block frame %}
+{% call shell.shell(active="servers", breadcrumbs=[("Servers", None)], groups=nav) %}
+{% call ui.page_header("Servers", description="Every server in this account.", count=servers|length) %}{{ ui.button("Create server", "primary", icon="plus", href="/new") }}{% endcall %}
+<div class="wy-stack">
+<form class="wy-row" role="search" method="get" action="/_design/mock/servers">
+{{ ui.field("q", "Search", type="search", placeholder="Name or hostname", extra='size="28"') }}
+{{ ui.select("type", "Type", [("", "All types"), ("server", "Servers"), ("container", "Containers"), ("app", "Apps"), ("game", "Game servers")]) }}
+{{ ui.select("status", "Status", [("", "Any status"), ("running", "Running"), ("stopped", "Stopped"), ("sleeping", "Sleeping"), ("working", "Working"), ("error", "Error")]) }}
+</form>
+{% call ui.card(flush=True) %}
+{% call ui.table([
+  {"label": "Name", "key": "name", "sort": "ascending"},
+  {"label": "Status", "key": "status", "sort": "none"},
+  {"label": "Type", "key": "type", "sort": "none"},
+  {"label": "Plan", "key": "plan"},
+  {"label": "Image", "key": "image"},
+  {"label": "Hostname", "key": "hostname"},
+  {"label": "SSH port", "key": "ssh"},
+  {"label": "Created", "key": "created", "sort": "none"},
+  {"label": "Actions", "key": "actions", "actions": True}
+], caption="Servers in this account") %}
+{%- for s in servers %}
+<tr id="server-{{ s.id }}" data-type="{{ s.type }}" data-status="{{ s.status }}">
+<td data-label="Name"><a href="/_design/mock/server">{{ s.label }}</a></td>
+<td data-label="Status">{% if s.error %}<span {{ ui.tip(s.error) }}>{{ ui.status_badge(s.status) }}</span>{% else %}{{ ui.status_badge(s.status) }}{% endif %}</td>
+<td data-label="Type">{{ s.type|capitalize }}</td>
+<td data-label="Plan">{{ s.plan }}</td>
+<td data-label="Image">{{ s.image }}</td>
+<td data-label="Hostname">{% if s.hostname %}<span class="wy-row"><span class="wy-mono">{{ s.hostname }}</span>{{ ui.icon_button("copy", "Copy hostname " ~ s.hostname, size="sm", extra='data-wy-copy data-copy="' ~ s.hostname ~ '"') }}</span>{% else %}<span class="wy-muted">Pending</span>{% endif %}</td>
+<td data-label="SSH port">{% if s.ssh_port %}<span class="wy-row"><span class="wy-mono">{{ s.ssh_port }}</span>{{ ui.icon_button("copy", "Copy SSH command for " ~ s.label, size="sm", extra='data-wy-copy data-copy="ssh -p ' ~ s.ssh_port ~ ' root@' ~ settings.EDGE_HOST ~ '"') }}</span>{% else %}<span class="wy-muted">Pending</span>{% endif %}</td>
+<td data-label="Created"><time datetime="{{ s.created_at }}" title="{{ when(s.created_at) }}">{{ ago(s.created_at) }}</time></td>
+<td class="wy-table__actions">
+{%- call ui.menu(label="Actions for " ~ s.label) %}
+{%- if s.status in ("running", "booting", "starting", "provisioning", "rebooting") %}
+{{ ui.menu_form_item("Power off", "/servers/" ~ s.id ~ "/stop", icon="power-off") }}
+{%- else %}
+{{ ui.menu_form_item("Power on", "/servers/" ~ s.id ~ "/start", icon="power") }}
+{%- endif %}
+{{ ui.menu_form_item("Reboot", "/servers/" ~ s.id ~ "/reboot", icon="rotate-cw") }}
+{{ ui.menu_item("Open console", href="/servers/" ~ s.id ~ "/console", icon="square-terminal") }}
+{{ ui.menu_sep() }}
+{{ ui.menu_item("Resize", href="/_design/mock/server", icon="sliders-horizontal") }}
+{{ ui.menu_item("Rebuild", href="/_design/mock/server", icon="refresh-cw") }}
+{{ ui.menu_sep() }}
+{{ ui.menu_form_item("Delete", "/servers/" ~ s.id ~ "/destroy", icon="trash-2", danger=True, confirm_dialog="wy-delete", extra='data-wy-name="' ~ s.label ~ '"') }}
+{%- endcall %}
+</td>
+</tr>
+{%- endfor %}
+{% endcall %}
+{% endcall %}
+</div>
+{{ ui.confirm_dialog("wy-delete", "Delete server", "This permanently deletes the server and its disk. Backups and snapshots go with it.", "/servers/" ~ servers[0].id ~ "/destroy", confirm_label="Delete server", type_name=servers[0].label) }}
+{% endcall %}
+{% endblock %}

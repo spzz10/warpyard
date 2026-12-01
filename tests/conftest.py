@@ -12,13 +12,19 @@ os.environ["EDGE_IP"] = "203.0.113.10"  # TEST-NET-3, never routable
 os.environ["PROXMOX_API_URL"] = "https://pve.warpyard.test:8006"
 os.environ["PBS_API_URL"] = "https://pbs.warpyard.test:8007"
 
+import json
+from base64 import b64decode
+
 import pytest
 from fastapi.testclient import TestClient
+from itsdangerous import TimestampSigner
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.database as database
+from app import csrf
+from app.config import SESSION_COOKIE, session_secret
 from app.database import Base
 from app.models import Image, Plan, User
 
@@ -50,6 +56,36 @@ def seeded(db):
     return {"user": user, "plan": plan, "big_plan": big_plan, "image": image}
 
 
+class CsrfClient(TestClient):
+    """A TestClient that plays the browser's part in CSRF: every unsafe request carries the
+    session's token as X-CSRF-Token (what `hx-headers` on <body> does). Pass `_csrf` in `data`
+    or your own X-CSRF-Token header to exercise those paths yourself; `auto_csrf = False`
+    sends nothing (to prove enforcement)."""
+
+    auto_csrf = True
+
+    def session_data(self) -> dict:
+        raw = self.cookies.get(SESSION_COOKIE)
+        if not raw:
+            return {}
+        return json.loads(b64decode(TimestampSigner(session_secret()).unsign(raw.encode())))
+
+    def csrf_token(self) -> str | None:
+        return self.session_data().get(csrf.SESSION_KEY)
+
+    def request(self, method, url, **kw):
+        if self.auto_csrf and method.upper() not in csrf.SAFE_METHODS:
+            headers = dict(kw.get("headers") or {})
+            data = kw.get("data")
+            has_header = any(k.lower() == csrf.HEADER for k in headers)
+            has_field = isinstance(data, dict) and csrf.FIELD in data
+            tok = None if has_header or has_field else self.csrf_token()
+            if tok:
+                headers["X-CSRF-Token"] = tok
+                kw["headers"] = headers
+        return super().request(method, url, **kw)
+
+
 @pytest.fixture()
 def client(db):
     from app.database import get_db
@@ -57,7 +93,7 @@ def client(db):
 
     fastapi_app.dependency_overrides[get_db] = lambda: db
     # https base: the session cookie is Secure-only now, so an http test origin would drop it
-    yield TestClient(fastapi_app, base_url="https://testserver")
+    yield CsrfClient(fastapi_app, base_url="https://testserver")
     fastapi_app.dependency_overrides.clear()
 
 
@@ -68,3 +104,28 @@ def _fresh_ratelimit():
 
     ratelimit.reset()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_platform_caches(monkeypatch):
+    """Platform settings and the host-capacity read are cached process-wide; start each test
+    clean. Capacity also talks to Proxmox on the first read — stub it to "unreachable" (fail
+    open) so creates stay hermetic; capacity tests install their own stub on top."""
+    from app import capacity, maintenance, settings_store
+    from app.proxmox import ProxmoxError
+
+    class _Unreachable:
+        def __init__(self, role="power"):
+            pass
+
+        def node_status(self):
+            raise ProxmoxError("stubbed: no hypervisor in tests")
+
+    monkeypatch.setattr(capacity, "ProxmoxClient", _Unreachable)
+    settings_store.reset()
+    maintenance.reset()
+    capacity.reset()
+    yield
+    settings_store.reset()
+    maintenance.reset()
+    capacity.reset()

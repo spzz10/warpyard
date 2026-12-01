@@ -1,0 +1,52 @@
+{#
+  Macros shared by the admin pages (host, people, person, invites). Import with
+  {% import "_admin_ui.html" as adm %}; the globals it uses (now) reach an imported template
+  without `with context`.
+
+  reltime(iso, empty)   "3 days ago" with the absolute UTC stamp in a title, from the ISO strings
+                        the admin view-models carry (a naive stamp is read as UTC). Tables show
+                        relative times; detail panels print the absolute value themselves.
+  qbar(label, used, limit, unit, note, aria)
+                        a .wy-quota whose value reads "used / limit" (the fraction
+                        tests/test_admin_people.py pins on /people); the tone follows the
+                        primitive's rule: --warn from 80 percent, --over from 100.
+  switch_on(name, label, checked, help, disabled, id)
+                        a .wy-switch that submits value="on", which is what the /people handlers
+                        compare against (ui.switch fixes the value at "1").
+#}
+{% macro reltime(iso, empty="Never") -%}
+{%- if not iso %}<span class="wy-muted">{{ empty }}</span>
+{%- else %}
+{%- set dt = now().fromisoformat(iso) %}
+{%- if dt.tzinfo is none %}{% set dt = dt.replace(tzinfo=now().tzinfo) %}{% endif %}
+{%- set dt = dt.astimezone(now().tzinfo) %}
+{%- set secs = ((now() - dt).total_seconds())|int %}
+{%- if secs < 60 %}{% set rel = "just now" %}
+{%- elif secs < 3600 %}{% set n = secs // 60 %}{% set rel = n ~ (" minute ago" if n == 1 else " minutes ago") %}
+{%- elif secs < 86400 %}{% set n = secs // 3600 %}{% set rel = n ~ (" hour ago" if n == 1 else " hours ago") %}
+{%- elif secs < 2592000 %}{% set n = secs // 86400 %}{% set rel = n ~ (" day ago" if n == 1 else " days ago") %}
+{%- elif secs < 31536000 %}{% set n = secs // 2592000 %}{% set rel = n ~ (" month ago" if n == 1 else " months ago") %}
+{%- else %}{% set n = secs // 31536000 %}{% set rel = n ~ (" year ago" if n == 1 else " years ago") %}{% endif %}
+<time datetime="{{ iso }}" title="{{ dt.strftime('%Y-%m-%d %H:%M UTC') }}">{{ rel }}</time>
+{%- endif %}
+{%- endmacro %}
+
+{% macro qbar(label, used, limit, unit="", note=None, aria=None) -%}
+{%- set pct = (used / limit * 100) if limit else (100 if used else 0) %}
+{%- set fill = ([pct, 100]|min)|round|int %}
+<div class="wy-quota{% if pct >= 100 %} wy-quota--over{% elif pct >= 80 %} wy-quota--warn{% endif %}">
+<div class="wy-quota__head">{% if label %}<span class="wy-quota__label">{{ label }}</span>{% endif %}<span class="wy-quota__value wy-mono">{{ used }} / {{ limit }}{% if unit %} {{ unit }}{% endif %}</span></div>
+<div class="wy-quota__bar" role="progressbar" aria-valuemin="0" aria-valuemax="{{ limit }}" aria-valuenow="{{ used }}" aria-label="{{ aria or label or 'Used' }}"><div class="wy-quota__fill" style="width: {{ fill }}%"></div></div>
+{%- if note %}<p class="wy-help">{{ note }}</p>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro switch_on(name, label, checked=False, help=None, disabled=False, id=None) -%}
+{%- set fid = id or ("wy-" ~ name) %}
+<label class="wy-switch" for="{{ fid }}">
+<input class="wy-switch__input" type="checkbox" role="switch" id="{{ fid }}" name="{{ name }}"{% if checked %} checked{% endif %} value="on"{% if disabled %} disabled{% endif %}{% if help %} aria-describedby="{{ fid }}-help"{% endif %}>
+<span class="wy-switch__track" aria-hidden="true"><span class="wy-switch__knob"></span></span>
+<span class="wy-switch__label">{{ label }}</span>
+</label>
+{%- if help %}<p class="wy-help" id="{{ fid }}-help">{{ help }}</p>{% endif %}
+{%- endmacro %}

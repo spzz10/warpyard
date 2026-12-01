@@ -1,11 +1,28 @@
-/* Warpyard metrics charts — dependency-free SVG time-series (server page + admin
-   Host page). Renders area charts from a metrics.json endpoint with a crosshair
-   tooltip, timeframe presets and 30s auto-refresh (visible tab only). */
+/* Warpyard metrics charts — dependency-free SVG time series for the server page (Metrics and
+   Monitoring tabs) and the admin Host page. Area charts from a metrics.json endpoint with a
+   crosshair tooltip, timeframe presets and a 30 s auto-refresh while the tab is visible.
+
+   Contract (design/audit/A8-js-selectors.md A8.5): wyMetrics(root), wyHost(root), wyMonitor(root);
+   root[data-url] is the endpoint; children [data-chart="<key>"] become the chart cards;
+   [data-tf] buttons pick the range and the library toggles their aria-pressed; the monitor root
+   also holds [data-stat="uptime"] and [data-stat="avg"].
+
+   Every colour is a design token (app/static/css/tokens.css): the series use --wy-chart-1 and
+   --wy-chart-2 (never more than two series in one chart), the grid --wy-chart-grid, the
+   baseline and crosshair --wy-border-strong, the hover ring --wy-surface. They are written as
+   var() references straight into the SVG attributes, so a theme switch recolours a rendered chart
+   without a re-render. Each chart node becomes .wy-card.wy-chart (header: title and current
+   value; body: plot, legend, tooltip); it carries .is-loading and aria-busy while a fetch is in
+   flight. Chrome CSS: app/static/css/pages/server.css (.wy-chart*). */
 (function () {
   "use strict";
 
-  var SERIES = { indigo: "#6a7dff", teal: "#1d9a8e", ochre: "#c9822e" }; // validated trio on --surface
+  var SERIES = { one: "var(--wy-chart-1)", two: "var(--wy-chart-2)" }; // at most two series per chart
+  var GRID = "var(--wy-chart-grid)", AXIS = "var(--wy-border-strong)", RING = "var(--wy-surface)";
   var H = 150; // plot height (px); width is responsive
+  var EMPTY = "No data yet.";
+  var UNAVAILABLE = "Metrics are unavailable right now. They refresh every 30 seconds.";
+  var NO_CHECKS = "No checks yet. The first results arrive within a few minutes.";
 
   function fmtBytes(v, perSec) {
     if (v == null || isNaN(v)) return "—";
@@ -34,8 +51,7 @@
   function timeLabel(t, tf) {
     var d = new Date(t * 1000);
     var hm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-    if (tf === "hour") return hm;
-    if (tf === "day") return hm;
+    if (tf === "hour" || tf === "day") return hm;
     return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] + " " + hm;
   }
 
@@ -45,35 +61,48 @@
     if (parent) parent.appendChild(n);
     return n;
   }
+  function html(tag, cls, parent, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    if (parent) parent.appendChild(n);
+    return n;
+  }
 
-  /* One chart card: opts = {node, title, series:[{key,label,color}], fmt, fixedMax} */
+  /* One chart card: opts = {node, title, series:[{key,label,color}], fmt, fixedMax, bytes} */
   function Chart(opts) {
     this.o = opts;
     this.node = opts.node;
-    this.node.classList.add("mx-card");
-    this.node.innerHTML =
-      '<div class="mx-head"><span class="mx-title"></span><span class="mx-now"></span></div>' +
-      '<div class="mx-plot"></div><div class="mx-legend"></div><div class="mx-tip" hidden></div>';
-    this.node.querySelector(".mx-title").textContent = opts.title;
-    this.plot = this.node.querySelector(".mx-plot");
-    this.tip = this.node.querySelector(".mx-tip");
-    var lg = this.node.querySelector(".mx-legend");
+    this.node.classList.add("wy-card", "wy-chart");
+    this.node.textContent = "";
+    var head = html("div", "wy-card__header", this.node);
+    html("h2", "wy-card__title wy-chart__title", head, opts.title);
+    this.now = html("span", "wy-chart__now", head, "—");
+    var body = html("div", "wy-card__body", this.node);
+    this.plot = html("div", "wy-chart__plot", body);
+    var lg = html("div", "wy-chart__legend", body);
+    this.tip = html("div", "wy-chart__tip", body);
+    this.tip.hidden = true;
     if (opts.series.length > 1) {
       opts.series.forEach(function (s) {
-        var it = document.createElement("span");
-        it.className = "mx-key";
-        var sw = document.createElement("i");
-        sw.style.background = s.color;
-        it.appendChild(sw);
+        var it = html("span", "wy-chart__key", lg);
+        html("i", null, it).style.background = s.color;
         it.appendChild(document.createTextNode(s.label));
-        lg.appendChild(it);
       });
-    } else lg.remove();
+    }
     this.points = [];
   }
 
-  Chart.prototype.setNow = function (text) {
-    this.node.querySelector(".mx-now").textContent = text;
+  Chart.prototype.setNow = function (text) { this.now.textContent = text; };
+
+  Chart.prototype.busy = function (on) { // previous render held at reduced opacity while a fetch runs
+    this.node.classList.toggle("is-loading", !!on);
+    if (on) this.node.setAttribute("aria-busy", "true"); else this.node.removeAttribute("aria-busy");
+  };
+
+  Chart.prototype.empty = function (text) {
+    this.plot.textContent = "";
+    html("div", "wy-chart__empty", this.plot, text);
   };
 
   Chart.prototype.render = function (points, tf) {
@@ -86,7 +115,7 @@
 
     var xs = points.map(function (p) { return p.t; });
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
-    if (!(x1 > x0)) { plot.innerHTML = '<div class="mx-empty">no data yet</div>'; return; }
+    if (!(x1 > x0)) { this.empty(EMPTY); return; }
 
     var maxV = 0;
     points.forEach(function (p) {
@@ -94,30 +123,30 @@
     });
     var yMax = o.fixedMax || (o.bytes ? niceCeilBytes(maxV * 1.08) : niceCeil(maxV * 1.08));
 
-    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: W, height: H, role: "img" }, plot);
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, width: W, height: H, role: "img", "aria-label": o.title + " over the selected range" }, plot);
     var X = function (t) { return padL + ((t - x0) / (x1 - x0)) * iw; };
     var Y = function (v) { return padT + ih - (Math.min(v, yMax) / yMax) * ih; };
 
     // hairline grid + y ticks (3 lines: 0 is the baseline)
     for (var g = 1; g <= 3; g++) {
       var vy = Y(yMax * g / 3);
-      el("line", { x1: padL, x2: W - padR, y1: vy, y2: vy, stroke: "var(--line)", "stroke-width": 1 }, svg);
-      var ty = el("text", { x: padL - 8, y: vy + 3.5, "text-anchor": "end", class: "mx-tick" }, svg);
+      el("line", { x1: padL, x2: W - padR, y1: vy, y2: vy, stroke: GRID, "stroke-width": 1 }, svg);
+      var ty = el("text", { x: padL - 8, y: vy + 3.5, "text-anchor": "end", class: "wy-chart__tick" }, svg);
       ty.textContent = o.fmt(yMax * g / 3);
     }
-    el("line", { x1: padL, x2: W - padR, y1: Y(0), y2: Y(0), stroke: "var(--line-2)", "stroke-width": 1 }, svg);
+    el("line", { x1: padL, x2: W - padR, y1: Y(0), y2: Y(0), stroke: AXIS, "stroke-width": 1 }, svg);
 
     // x time labels (4)
     for (var q = 0; q <= 3; q++) {
       var tt = x0 + (x1 - x0) * q / 3;
       var tx = el("text", {
         x: Math.min(Math.max(X(tt), padL + 12), W - padR - 12), y: H - 5,
-        "text-anchor": q === 0 ? "start" : q === 3 ? "end" : "middle", class: "mx-tick"
+        "text-anchor": q === 0 ? "start" : q === 3 ? "end" : "middle", class: "wy-chart__tick"
       }, svg);
       tx.textContent = timeLabel(tt, tf);
     }
 
-    // series: area wash (10%) + 2px line; null values break the path (no interpolation)
+    // series: flat area wash (10%) + 2px line; null values break the path (no interpolation)
     o.series.forEach(function (s) {
       var line = "", area = "", open = false, lastX = null;
       points.forEach(function (p) {
@@ -137,9 +166,9 @@
     });
 
     // crosshair + hover dots (2px surface ring)
-    var cross = el("line", { y1: padT, y2: padT + ih, stroke: "var(--line-2)", "stroke-width": 1, visibility: "hidden" }, svg);
+    var cross = el("line", { y1: padT, y2: padT + ih, stroke: AXIS, "stroke-width": 1, visibility: "hidden" }, svg);
     var dots = o.series.map(function (s) {
-      return el("circle", { r: 4, fill: s.color, stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden" }, svg);
+      return el("circle", { r: 4, fill: s.color, stroke: RING, "stroke-width": 2, visibility: "hidden" }, svg);
     });
 
     var self = this;
@@ -165,18 +194,12 @@
         rows.push({ label: s.label, color: s.color, val: o.fmt(v) });
       });
       self.tip.textContent = "";
-      var when = document.createElement("div");
-      when.className = "mx-tip-t";
-      when.textContent = timeLabel(p.t, tf);
-      self.tip.appendChild(when);
+      html("div", "wy-chart__tip-time", self.tip, timeLabel(p.t, tf));
       rows.forEach(function (row) {
-        var d = document.createElement("div");
-        d.className = "mx-tip-row";
-        var key = document.createElement("i"); key.style.background = row.color;
-        var val = document.createElement("b"); val.textContent = row.val;
-        d.appendChild(key); d.appendChild(val);
-        d.appendChild(document.createTextNode(o.series.length > 1 ? " " + row.label : ""));
-        self.tip.appendChild(d);
+        var d = html("div", "wy-chart__tip-row", self.tip);
+        html("i", null, d).style.background = row.color;
+        html("b", null, d, row.val);
+        if (o.series.length > 1) d.appendChild(document.createTextNode(" " + row.label));
       });
       self.tip.hidden = false;
       // anchor relative to the card (the tip's offset parent), flipping side near the right edge
@@ -196,71 +219,110 @@
     svg.addEventListener("pointerleave", hide);
   };
 
+  /* Shared plumbing: the [data-tf] presets, the resize re-render and the visible-tab refresh. */
+  function presets(root, onPick) {
+    root.querySelectorAll("[data-tf]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        root.querySelectorAll("[data-tf]").forEach(function (x) {
+          x.setAttribute("aria-pressed", x === b ? "true" : "false");
+        });
+        onPick(b.dataset.tf);
+      });
+    });
+  }
+  function rerenderOnResize(root, charts, tfOf) {
+    new ResizeObserver(function () {
+      Object.keys(charts).forEach(function (k) {
+        if (charts[k].points.length) charts[k].render(charts[k].points, tfOf());
+      });
+    }).observe(root);
+  }
+  function eachChart(charts, fn) { Object.keys(charts).forEach(function (k) { fn(charts[k]); }); }
+  function netNow(now) {
+    return (now.netin != null ? "in " + fmtBytes(now.netin, true) : "—") +
+      (now.netout != null ? " · out " + fmtBytes(now.netout, true) : "");
+  }
+
   /* Bootstrapping: wyMetrics(rootEl) — rootEl carries data-url; children carry data-chart. */
   window.wyMetrics = function (root) {
     var url = root.dataset.url;
     var charts = {
       cpu: new Chart({
         node: root.querySelector('[data-chart="cpu"]'), title: "CPU",
-        series: [{ key: "cpu", label: "CPU", color: SERIES.indigo }], fmt: fmtPct, fixedMax: 100
+        series: [{ key: "cpu", label: "CPU", color: SERIES.one }], fmt: fmtPct, fixedMax: 100
       }),
       mem: new Chart({
         node: root.querySelector('[data-chart="mem"]'), title: "Memory",
-        series: [{ key: "mem", label: "Used", color: SERIES.indigo }], fmt: fmtBytes, bytes: true
+        series: [{ key: "mem", label: "Used", color: SERIES.one }], fmt: fmtBytes, bytes: true
       }),
       net: new Chart({
         node: root.querySelector('[data-chart="net"]'), title: "Network",
         series: [
-          { key: "netin", label: "In", color: SERIES.indigo },
-          { key: "netout", label: "Out", color: SERIES.teal }
+          { key: "netin", label: "In", color: SERIES.one },
+          { key: "netout", label: "Out", color: SERIES.two }
         ],
         fmt: function (v) { return fmtBytes(v, true); }, bytes: true
       })
     };
     var tf = "hour", timer = null, inflight = false;
 
+    // the server's own report (stats add-on): present only once it has reported
+    var gurl = root.dataset.guestUrl, gcharts = null, ginflight = false;
+    if (gurl && root.querySelector('[data-chart="gmem"]')) {
+      gcharts = {
+        gmem: new Chart({
+          node: root.querySelector('[data-chart="gmem"]'), title: "Memory in use",
+          series: [{ key: "mem", label: "In use", color: SERIES.one }], fmt: fmtBytes, bytes: true
+        }),
+        gdisk: new Chart({
+          node: root.querySelector('[data-chart="gdisk"]'), title: "Disk",
+          series: [{ key: "disk", label: "Used", color: SERIES.two }], fmt: fmtBytes, bytes: true
+        })
+      };
+    }
+    function loadGuest() {
+      if (!gcharts || ginflight) return;
+      ginflight = true;
+      eachChart(gcharts, function (c) { c.busy(true); });
+      fetch(gurl + "?timeframe=" + tf, { headers: { Accept: "application/json" } })
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (data) {
+          var pts = data.points || [];
+          var now = data.now || {};
+          if (now.maxmem) gcharts.gmem.o.fixedMax = now.maxmem;
+          if (now.maxdisk) gcharts.gdisk.o.fixedMax = now.maxdisk;
+          eachChart(gcharts, function (c) { c.render(pts, tf); });
+          gcharts.gmem.setNow(now.mem != null && now.maxmem ? fmtBytes(now.mem) + " of " + fmtBytes(now.maxmem) : "—");
+          gcharts.gdisk.setNow(now.disk != null && now.maxdisk ? fmtBytes(now.disk) + " of " + fmtBytes(now.maxdisk) : "—");
+        })
+        .catch(function () { eachChart(gcharts, function (c) { c.empty(UNAVAILABLE); }); })
+        .then(function () { eachChart(gcharts, function (c) { c.busy(false); }); ginflight = false; });
+    }
+
     function load() {
+      loadGuest();
       if (inflight) return;
       inflight = true;
-      root.classList.add("mx-loading"); // previous render held at reduced opacity
+      eachChart(charts, function (c) { c.busy(true); });
       fetch(url + "?timeframe=" + tf, { headers: { Accept: "application/json" } })
         .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
         .then(function (data) {
           var pts = data.points || [];
           var now = data.now || {};
-          // memory reads best against the VM's total RAM, not an auto ceiling
+          // memory reads best against the server's total RAM, not an auto ceiling
           if (now.maxmem) charts.mem.o.fixedMax = now.maxmem;
-          charts.cpu.render(pts, tf); charts.mem.render(pts, tf); charts.net.render(pts, tf);
+          eachChart(charts, function (c) { c.render(pts, tf); });
           charts.cpu.setNow(fmtPct(now.cpu));
           charts.mem.setNow(now.mem != null && now.maxmem ? fmtBytes(now.mem) + " of " + fmtBytes(now.maxmem) : "—");
-          charts.net.setNow((now.netin != null ? "↓ " + fmtBytes(now.netin, true) : "—") +
-            (now.netout != null ? "  ↑ " + fmtBytes(now.netout, true) : ""));
+          charts.net.setNow(netNow(now));
         })
-        .catch(function () {
-          Object.keys(charts).forEach(function (k) {
-            charts[k].plot.innerHTML = '<div class="mx-empty">metrics unavailable</div>';
-          });
-        })
-        .then(function () { root.classList.remove("mx-loading"); inflight = false; });
+        .catch(function () { eachChart(charts, function (c) { c.empty(UNAVAILABLE); }); })
+        .then(function () { eachChart(charts, function (c) { c.busy(false); }); inflight = false; });
     }
 
-    root.querySelectorAll("[data-tf]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        tf = b.dataset.tf;
-        root.querySelectorAll("[data-tf]").forEach(function (x) {
-          x.setAttribute("aria-pressed", x === b ? "true" : "false");
-        });
-        load();
-      });
-    });
-
-    var ro = new ResizeObserver(function () {
-      Object.keys(charts).forEach(function (k) {
-        if (charts[k].points.length) charts[k].render(charts[k].points, tf);
-      });
-    });
-    ro.observe(root);
-
+    presets(root, function (picked) { tf = picked; load(); });
+    rerenderOnResize(root, charts, function () { return tf; });
+    if (gcharts) rerenderOnResize(root, gcharts, function () { return tf; });
     function tick() { if (document.visibilityState === "visible") load(); }
     timer = setInterval(tick, 30000);
     document.addEventListener("visibilitychange", tick);
@@ -277,37 +339,41 @@
       cpu: new Chart({
         node: root.querySelector('[data-chart="cpu"]'), title: "CPU",
         series: [
-          { key: "cpu", label: "CPU", color: SERIES.indigo },
-          { key: "iowait", label: "IO wait", color: SERIES.teal }
+          { key: "cpu", label: "CPU", color: SERIES.one },
+          { key: "iowait", label: "IO wait", color: SERIES.two }
         ],
         fmt: fmtPct, fixedMax: 100
       }),
       load: new Chart({
         node: root.querySelector('[data-chart="load"]'), title: "Load average",
-        series: [{ key: "load", label: "1m load", color: SERIES.indigo }], fmt: fmtLoad
+        series: [{ key: "load", label: "1 min load", color: SERIES.one }], fmt: fmtLoad
       }),
       mem: new Chart({
         node: root.querySelector('[data-chart="mem"]'), title: "Memory",
         series: [
-          { key: "mem", label: "Used", color: SERIES.indigo },
-          { key: "arc", label: "ZFS ARC", color: SERIES.teal }
+          { key: "mem", label: "Used", color: SERIES.one },
+          { key: "arc", label: "ZFS ARC", color: SERIES.two }
         ],
         fmt: fmtBytes, bytes: true
       }),
       pressure: new Chart({
-        node: root.querySelector('[data-chart="pressure"]'), title: "Pressure (PSI, some)",
+        node: root.querySelector('[data-chart="pressure"]'), title: "CPU and memory pressure (PSI, some)",
         series: [
-          { key: "cpupsi", label: "CPU", color: SERIES.indigo },
-          { key: "mempsi", label: "Memory", color: SERIES.teal },
-          { key: "iopsi", label: "IO", color: SERIES.ochre }
+          { key: "cpupsi", label: "CPU", color: SERIES.one },
+          { key: "mempsi", label: "Memory", color: SERIES.two }
         ],
+        fmt: fmtPct
+      }),
+      iopressure: new Chart({
+        node: root.querySelector('[data-chart="iopressure"]'), title: "IO pressure (PSI, some)",
+        series: [{ key: "iopsi", label: "IO", color: SERIES.one }],
         fmt: fmtPct
       }),
       net: new Chart({
         node: root.querySelector('[data-chart="net"]'), title: "Network",
         series: [
-          { key: "netin", label: "In", color: SERIES.indigo },
-          { key: "netout", label: "Out", color: SERIES.teal }
+          { key: "netin", label: "In", color: SERIES.one },
+          { key: "netout", label: "Out", color: SERIES.two }
         ],
         fmt: function (v) { return fmtBytes(v, true); }, bytes: true
       })
@@ -317,48 +383,29 @@
     function load() {
       if (inflight) return;
       inflight = true;
-      root.classList.add("mx-loading");
+      eachChart(charts, function (c) { c.busy(true); });
       fetch(url + "?timeframe=" + tf, { headers: { Accept: "application/json" } })
         .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
         .then(function (data) {
           var pts = data.points || [];
           var now = data.now || {};
           if (now.memtotal) charts.mem.o.fixedMax = now.memtotal; // read against the host's real RAM
-          Object.keys(charts).forEach(function (k) { charts[k].render(pts, tf); });
-          charts.cpu.setNow(fmtPct(now.cpu) + (now.iowait != null ? " · io " + fmtPct(now.iowait) : ""));
+          eachChart(charts, function (c) { c.render(pts, tf); });
+          charts.cpu.setNow(fmtPct(now.cpu) + (now.iowait != null ? " · IO wait " + fmtPct(now.iowait) : ""));
           charts.load.setNow(fmtLoad(now.load));
           charts.mem.setNow(now.mem != null && now.memtotal
             ? fmtBytes(now.mem) + " of " + fmtBytes(now.memtotal) + (now.arc != null ? " · ARC " + fmtBytes(now.arc) : "")
             : "—");
-          charts.pressure.setNow("io " + fmtPct(now.iopsi));
-          charts.net.setNow((now.netin != null ? "↓ " + fmtBytes(now.netin, true) : "—") +
-            (now.netout != null ? "  ↑ " + fmtBytes(now.netout, true) : ""));
+          charts.pressure.setNow("CPU " + fmtPct(now.cpupsi) + " · memory " + fmtPct(now.mempsi));
+          charts.iopressure.setNow(fmtPct(now.iopsi));
+          charts.net.setNow(netNow(now));
         })
-        .catch(function () {
-          Object.keys(charts).forEach(function (k) {
-            charts[k].plot.innerHTML = '<div class="mx-empty">metrics unavailable</div>';
-          });
-        })
-        .then(function () { root.classList.remove("mx-loading"); inflight = false; });
+        .catch(function () { eachChart(charts, function (c) { c.empty(UNAVAILABLE); }); })
+        .then(function () { eachChart(charts, function (c) { c.busy(false); }); inflight = false; });
     }
 
-    root.querySelectorAll("[data-tf]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        tf = b.dataset.tf;
-        root.querySelectorAll("[data-tf]").forEach(function (x) {
-          x.setAttribute("aria-pressed", x === b ? "true" : "false");
-        });
-        load();
-      });
-    });
-
-    var ro = new ResizeObserver(function () {
-      Object.keys(charts).forEach(function (k) {
-        if (charts[k].points.length) charts[k].render(charts[k].points, tf);
-      });
-    });
-    ro.observe(root);
-
+    presets(root, function (picked) { tf = picked; load(); });
+    rerenderOnResize(root, charts, function () { return tf; });
     function tick() { if (document.visibilityState === "visible") load(); }
     timer = setInterval(tick, 30000);
     document.addEventListener("visibilitychange", tick);
@@ -366,14 +413,15 @@
     return { stop: function () { clearInterval(timer); } };
   };
 
-  /* Uptime + response-time from PoppaPing — rootEl carries data-url, holds
-     [data-stat="uptime"], [data-stat="avg"], [data-chart="rt"], [data-tf] period buttons. */
+  /* Uptime + response time from PoppaPing — rootEl carries data-url, holds
+     [data-stat="uptime"], [data-stat="avg"], [data-chart="rt"], [data-tf] period buttons.
+     The uptime figure gets data-tone (success from 99 percent, warning from 95, else danger). */
   window.wyMonitor = function (root) {
     var url = root.dataset.url;
     var TF_LABEL = { "24h": "hour", "7d": "day", "30d": "week" };  // reuse the time-axis labelers
     var rt = new Chart({
       node: root.querySelector('[data-chart="rt"]'), title: "Response time",
-      series: [{ key: "ms", label: "ms", color: SERIES.indigo }],
+      series: [{ key: "ms", label: "ms", color: SERIES.one }],
       fmt: function (v) { return v == null ? "—" : Math.round(v) + " ms"; }
     });
     var upEl = root.querySelector('[data-stat="uptime"]');
@@ -383,36 +431,29 @@
     function load() {
       if (inflight) return;
       inflight = true;
-      root.classList.add("mx-loading");
+      rt.busy(true);
       fetch(url + "?period=" + period, { headers: { Accept: "application/json" } })
         .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
         .then(function (d) {
           rt.render(d.points || [], TF_LABEL[period] || "day");
-          rt.setNow(d.avg_ms != null ? Math.round(d.avg_ms) + " ms avg" : "—");
+          rt.setNow(d.avg_ms != null ? Math.round(d.avg_ms) + " ms average" : "—");
           if (upEl) {
             var pct = d.uptime_pct;
             upEl.textContent = pct == null ? "—" : (pct >= 99.95 ? "100" : pct.toFixed(2)) + "%";
-            upEl.style.color = pct == null ? "" : pct >= 99 ? "var(--green)" : pct >= 95 ? "var(--amber)" : "var(--red)";
+            if (pct == null) upEl.removeAttribute("data-tone");
+            else upEl.setAttribute("data-tone", pct >= 99 ? "success" : pct >= 95 ? "warning" : "danger");
           }
           if (avgEl) avgEl.textContent = (d.up || 0) + " up · " + (d.down || 0) + " down (" + (d.total || 0) + " checks)";
         })
         .catch(function () {
-          rt.plot.innerHTML = '<div class="mx-empty">no data yet — checks run every few minutes</div>';
-          if (upEl) upEl.textContent = "—";
+          rt.empty(NO_CHECKS);
+          if (upEl) { upEl.textContent = "—"; upEl.removeAttribute("data-tone"); }
         })
-        .then(function () { root.classList.remove("mx-loading"); inflight = false; });
+        .then(function () { rt.busy(false); inflight = false; });
     }
 
-    root.querySelectorAll("[data-tf]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        period = b.dataset.tf;
-        root.querySelectorAll("[data-tf]").forEach(function (x) {
-          x.setAttribute("aria-pressed", x === b ? "true" : "false");
-        });
-        load();
-      });
-    });
-    new ResizeObserver(function () { if (rt.points.length) rt.render(rt.points, TF_LABEL[period] || "day"); }).observe(root);
+    presets(root, function (picked) { period = picked; load(); });
+    rerenderOnResize(root, { rt: rt }, function () { return TF_LABEL[period] || "day"; });
     load();
     return { reload: load };
   };

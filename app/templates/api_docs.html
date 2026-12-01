@@ -1,188 +1,179 @@
 {% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
 {% set nav = 'docs' %}
+{% set base_url = settings.PUBLIC_URL ~ "/api/v1" %}
+{% set endpoint_columns = [{"label": "Method", "key": "method"}, {"label": "Path", "key": "path"}, {"label": "What it does", "key": "desc"}] %}
+{#- One endpoint row: the method as a badge, the path in mono, the description as the call body. -#}
+{% macro ep(method, path) -%}
+<tr><td data-label="Method">{{ ui.badge(method, {"GET": "success", "POST": "info", "PUT": "info", "DELETE": "danger"}[method], dot=False) }}</td><td class="wy-mono wy-docs__path" data-label="Path">{{ path }}</td><td class="wy-docs__desc" data-label="What it does">{{ caller() }}</td></tr>
+{%- endmacro %}
 {% block title %}API reference — Warpyard{% endblock %}
 {% block content %}
-<div class="pagehead">
-  <div>
-    <h1>API reference</h1>
-    <div class="sub">Point your scripts — or your AI — at Warpyard. Everything the dashboard does, you can do over HTTP.</div>
-  </div>
+{{ ui.page_header("API reference", description="Everything the dashboard does is available over HTTP. Point your scripts, or your AI, at the endpoints below.") }}
+{%- set toc = [("basics", "Basics"), ("quick-start", "Quick start"), ("mcp", "MCP server"), ("account", "Account"), ("servers", "Servers"), ("ssh-keys", "SSH keys"), ("backups", "Backups"), ("domains", "Domains"), ("ports", "Port forwards"), ("static-sites", "Static sites"), ("ssh-gateway", "SSH by name and tunnels"), ("snapshots", "Snapshots"), ("monitoring", "Uptime monitoring and metrics"), ("settings", "Settings"), ("push-to-deploy", "Push to deploy")] %}
+<div class="wy-docs-layout">
+<nav class="wy-docs-toc" aria-label="On this page">
+<h2 class="wy-docs-toc__title">On this page</h2>
+<ul class="wy-docs-toc__list">
+{%- for slug, label in toc %}
+<li><a href="#api-{{ slug }}">{{ label }}</a></li>
+{%- endfor %}
+</ul>
+</nav>
+<div class="wy-docs">
+
+{% call ui.card("Basics", id="api-basics") %}
+<div class="wy-prose">
+{% call ui.kv() %}
+{% call ui.kv_row("Base URL") %}{{ ui.command(base_url) }}{% endcall %}
+{% call ui.kv_row("Authentication") %}<p>Send an API key as a bearer token.</p>{{ ui.command("Authorization: Bearer wy_your_key_here") }}<p>Create and revoke API keys on your <a href="/account#access">Account</a> page under Keys and API. A key is shown once.</p>{% if platform_setting("feature_readonly_keys") %}<p>A key is either full access or read-only. A read-only key may call the <code>GET</code> endpoints; anything else answers <code>403</code>. It is not handed other credentials (the AI key, a server's stats setup command) or the account's sign-in history. <code>GET /account</code> reports which kind a key is in <code>key_scope</code>.</p>{% endif %}{% endcall %}
+{% call ui.kv_row("Responses") %}JSON. Errors return <code>{"detail": "…"}</code> with a 4xx status. Actions that change a server return <code>202 Accepted</code>: the work runs asynchronously, so poll the server to watch it settle.{% endcall %}
+{% endcall %}
 </div>
+{% endcall %}
 
-<div style="max-width:820px">
-  <nav class="doctabs">
-    <a href="/docs" class="on">API reference</a>
-    <a href="/docs/platform">Platform handbook</a>
-  </nav>
-
-  <!-- basics -->
-  <div class="deflist" style="border-top:none">
-    <div class="def">
-      <div class="dt">Base URL</div>
-      <div class="dd"><code class="copy" data-copy="{{ settings.PUBLIC_URL }}/api/v1">{{ settings.PUBLIC_URL }}/api/v1</code></div>
-    </div>
-    <div class="def">
-      <div class="dt">Auth</div>
-      <div class="dd">
-        <div class="val">Send an API key as a bearer token:</div>
-        <code class="copy" data-copy="Authorization: Bearer wy_your_key_here" style="margin-top:.4rem">Authorization: Bearer wy_your_key_here</code>
-        <p class="note">Create and revoke keys on your <a href="/account">Account</a> page. Keys are shown once.</p>
-      </div>
-    </div>
-    <div class="def">
-      <div class="dt">Responses</div>
-      <div class="dd"><div class="val">JSON. Errors return <span class="mono">{"detail": "…"}</span> with a 4xx status. Actions that
-        change a server return <span class="mono">202 Accepted</span> — the work runs asynchronously; poll the server to watch it settle.</div></div>
-    </div>
-  </div>
-
-  <!-- quick start -->
-  <div class="section">
-    <h2 class="lbl">Quick start — create a server</h2>
-    <pre class="code">curl -s {{ settings.PUBLIC_URL }}/api/v1/plans \
+{% call ui.card("Quick start: create a server", id="api-quick-start") %}
+{% set quickstart %}curl -s {{ base_url }}/plans \
   -H "Authorization: Bearer $WY_KEY"
 
-curl -s -X POST {{ settings.PUBLIC_URL }}/api/v1/servers \
+curl -s -X POST {{ base_url }}/servers \
   -H "Authorization: Bearer $WY_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"name":"my-app","plan":"wy-1-1","image":"ubuntu-24.04"}'</pre>
-    <p class="note">To give an AI (or yourself) SSH access, add a key <b>before</b> creating the server — keys are installed at build time.</p>
-  </div>
+  -d '{"name":"my-app","plan":"wy-1-1","image":"ubuntu-24.04"}'{% endset %}
+<div class="wy-prose">
+{{ ui.code(quickstart, lang="bash", id="wy-code-quickstart") }}
+<p class="wy-muted">To give an AI (or yourself) SSH access, add an SSH key before creating the server: keys are installed at build time.</p>
+</div>
+{% endcall %}
 
-  <!-- endpoints -->
-  <div class="section">
-    <h2 class="lbl">Account</h2>
-    <div class="eps">
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/account</div><div class="epd">Who you are + your server limit and usage.</div></div></div>
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/plans</div><div class="epd">Available server sizes (slug, specs).</div></div></div>
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/images</div><div class="epd">Available OS images (incl. <span class="mono">web-2404</span> push-to-deploy).</div></div></div>
-    </div>
-  </div>
+{% call ui.card("MCP server", id="api-mcp") %}
+<div class="wy-prose">
+<p class="wy-muted">Warpyard is also an MCP server. Add it to Claude or Cursor and your AI can manage servers directly, with OAuth sign-in and no API key to paste.</p>
+<p>{{ ui.command(settings.MCP_URL ~ "/mcp") }}</p>
+<p class="wy-muted">Setup steps, including the Claude Code CLI command, are on your <a href="/account#ai">Account</a> page under AI.</p>
+</div>
+{% endcall %}
 
-  <div class="section">
-    <h2 class="lbl">Servers</h2>
-    <div class="eps">
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/servers</div><div class="epd">List your live servers.</div></div></div>
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/servers/{id}</div><div class="epd">One server — status, URL, SSH, domains, deploy remote.</div></div></div>
-      <div class="ep"><span class="m post">POST</span><div><div class="path">/servers</div><div class="epd"><span class="mono">{name, plan, image}</span> — create a server.</div></div></div>
-      <div class="ep"><span class="m post">POST</span><div><div class="path">/servers/{id}/actions/{action}</div><div class="epd">action ∈ start · stop · reboot · rebuild · destroy.</div></div></div>
-      <div class="ep"><span class="m post">POST</span><div><div class="path">/servers/{id}/resize</div><div class="epd"><span class="mono">{plan}</span> — move to a bigger plan (disk grows only).</div></div></div>
-    </div>
-  </div>
+{% call ui.card("Account", id="api-account") %}
+{% call ui.table(endpoint_columns, caption="Account endpoints") %}
+{% call ep("GET", "/account") %}Who you are, your server limit and your usage.{% endcall %}
+{% call ep("GET", "/plans") %}Available plans (slug and specs).{% endcall %}
+{% call ep("GET", "/images") %}Available images. <code>virt</code> is <code>qemu</code> (a server) or <code>lxc</code> (a container: starts in seconds, shares the host kernel, no end-to-end TLS). Includes your custom images (<code>private: true</code>, with <code>status</code> building, active or error, and the <code>min_disk_gb</code> a plan needs).{% endcall %}
+{% call ep("DELETE", "/images/{slug}") %}Delete one of your custom images. Refused while a server built from it exists.{% endcall %}
+{% endcall %}
+{% endcall %}
 
-  <div class="section">
-    <h2 class="lbl">SSH keys <span style="color:var(--dim); font-weight:400; text-transform:none; letter-spacing:0">— installed on servers you create next</span></h2>
-    <div class="eps">
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/account/ssh-keys</div><div class="epd">List keys on your account.</div></div></div>
-      <div class="ep"><span class="m post">POST</span><div><div class="path">/account/ssh-keys</div><div class="epd"><span class="mono">{name, public_key}</span> — add a public key.</div></div></div>
-      <div class="ep"><span class="m del">DEL</span><div><div class="path">/account/ssh-keys/{id}</div><div class="epd">Remove a key.</div></div></div>
-    </div>
-  </div>
+{% call ui.card("Servers", id="api-servers") %}
+{% call ui.table(endpoint_columns, caption="Server endpoints") %}
+{% call ep("GET", "/servers") %}List your servers.{% endcall %}
+{% call ep("GET", "/servers/{id}") %}One server: status, URL, SSH command, domains and deploy remote.{% endcall %}
+{% call ep("POST", "/servers") %}<code>{name, plan, image}</code>: create a server.{% endcall %}
+{% call ep("POST", "/servers/{id}/actions/{action}") %}<code>action</code> is one of <code>start</code>, <code>stop</code>, <code>reboot</code>, <code>rebuild</code> or <code>destroy</code>.{% endcall %}
+{% call ep("POST", "/servers/{id}/resize") %}<code>{plan}</code>: move to a bigger plan (the disk only grows).{% endcall %}
+{% endcall %}
+{% endcall %}
 
-  <div class="section">
-    <h2 class="lbl">Backups <span style="color:var(--dim); font-weight:400; text-transform:none; letter-spacing:0">— nightly off-host backups, kept 7 daily + 4 weekly</span></h2>
-    <div class="eps">
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/servers/{id}/backups</div><div class="epd">List a server's restore points.</div></div></div>
-      <div class="ep"><span class="m put">PUT</span><div><div class="path">/servers/{id}/backups</div><div class="epd"><span class="mono">{enabled}</span> — turn nightly backups on or off.</div></div></div>
-      <div class="ep"><span class="m post">POST</span><div><div class="path">/servers/{id}/backups/actions/backup</div><div class="epd">Take a backup now (server keeps running).</div></div></div>
-      <div class="ep"><span class="m post">POST</span><div><div class="path">/servers/{id}/backups/actions/restore</div><div class="epd"><span class="mono">{backup_id}</span> — replace the server's disk with a restore point. Destructive; the server reboots.</div></div></div>
-    </div>
-  </div>
+{% call ui.card("SSH keys", id="api-ssh-keys") %}
+<div class="wy-prose wy-prose--muted"><p>Installed on the servers you create after adding them.</p></div>
+{% call ui.table(endpoint_columns, caption="SSH key endpoints") %}
+{% call ep("GET", "/account/ssh-keys") %}List the SSH keys on your account.{% endcall %}
+{% call ep("POST", "/account/ssh-keys") %}<code>{name, public_key}</code>: add a public key.{% endcall %}
+{% call ep("DELETE", "/account/ssh-keys/{id}") %}Remove an SSH key.{% endcall %}
+{% endcall %}
+{% endcall %}
 
-  <div class="section">
-    <h2 class="lbl">Custom domains</h2>
-    <div class="eps">
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/servers/{id}/domains</div><div class="epd">List a server's custom domains + status.</div></div></div>
-      <div class="ep"><span class="m post">POST</span><div><div class="path">/servers/{id}/domains</div><div class="epd"><span class="mono">{hostname}</span> — attach a domain (returns the DNS record if pending).</div></div></div>
-      <div class="ep"><span class="m del">DEL</span><div><div class="path">/servers/{id}/domains/{hostname}</div><div class="epd">Remove a custom domain.</div></div></div>
-    </div>
-  </div>
+{% call ui.card("Backups", id="api-backups") %}
+<div class="wy-prose wy-prose--muted"><p>Nightly off-host backups, kept 7 daily and 4 weekly.</p></div>
+{% call ui.table(endpoint_columns, caption="Backup endpoints") %}
+{% call ep("GET", "/servers/{id}/backups") %}List a server's backups.{% endcall %}
+{% call ep("PUT", "/servers/{id}/backups") %}<code>{enabled}</code>: turn nightly backups on or off.{% endcall %}
+{% call ep("POST", "/servers/{id}/backups/actions/backup") %}Take a backup now. The server keeps running.{% endcall %}
+{% call ep("POST", "/servers/{id}/backups/actions/restore") %}<code>{backup_id}</code>: replace the server's disk with a backup. Destructive; the server reboots.{% endcall %}
+{% endcall %}
+{% endcall %}
 
-  <div class="section">
-    <h2 class="lbl">Snapshots <span style="color:var(--dim); font-weight:400; text-transform:none; letter-spacing:0">— instant on-host restore points</span></h2>
-    <div class="eps">
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/servers/{id}/snapshots</div><div class="epd">List a server's snapshots.</div></div></div>
-      <div class="ep"><span class="m post">POST</span><div><div class="path">/servers/{id}/snapshots</div><div class="epd"><span class="mono">{name}</span> — take a snapshot now (synchronous).</div></div></div>
-      <div class="ep"><span class="m post">POST</span><div><div class="path">/servers/{id}/snapshots/{name}/actions/rollback</div><div class="epd">Roll back to a snapshot. Destructive; the server reboots.</div></div></div>
-      <div class="ep"><span class="m del">DEL</span><div><div class="path">/servers/{id}/snapshots/{name}</div><div class="epd">Delete a snapshot.</div></div></div>
-    </div>
-  </div>
+{% call ui.card("Domains", id="api-domains") %}
+{% call ui.table(endpoint_columns, caption="Domain endpoints") %}
+{% call ep("GET", "/servers/{id}/domains") %}List a server's domains and their status.{% endcall %}
+{% call ep("POST", "/servers/{id}/domains") %}<code>{hostname}</code>: attach a domain (returns the DNS record while it is pending).{% endcall %}
+{% call ep("DELETE", "/servers/{id}/domains/{hostname}") %}Remove a domain.{% endcall %}
+{% endcall %}
+{% endcall %}
 
-  <div class="section">
-    <h2 class="lbl">Monitoring &amp; metrics</h2>
-    <div class="eps">
-      <div class="ep"><span class="m put">PUT</span><div><div class="path">/servers/{id}/monitoring</div><div class="epd"><span class="mono">{enabled}</span> — uptime checks + email alerts (a PoppaPing account is set up for your email if you haven't connected one).</div></div></div>
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/servers/{id}/monitoring?period=24h</div><div class="epd">Uptime % and response-time history (24h · 7d · 30d · 90d).</div></div></div>
-      <div class="ep"><span class="m get">GET</span><div><div class="path">/servers/{id}/metrics?timeframe=hour</div><div class="epd">CPU / memory / network history from the host (hour · day · week).</div></div></div>
-    </div>
-  </div>
+{% call ui.card("Port forwards", id="api-ports") %}
+<div class="wy-prose wy-prose--muted"><p>Publish extra TCP or UDP ports on the edge.</p></div>
+{% call ui.table(endpoint_columns, caption="Port forward endpoints") %}
+{% call ep("GET", "/servers/{id}/ports") %}List all port forwards, managed (<code>source: system</code>) and user-added (<code>source: user</code>), with their public endpoints.{% endcall %}
+{% call ep("POST", "/servers/{id}/ports") %}<code>{protocol, port}</code>: publish a port the server listens on (<code>tcp</code> or <code>udp</code>). A public edge port is allocated and returned as <code>endpoint</code>; it is live in about 30 seconds. Limited per server; 22 and 25 are managed or blocked.{% endcall %}
+{% call ep("PUT", "/servers/{id}/ports/{mapping_id}/access") %}<code>{allow_from: ["203.0.113.7", "198.51.100.0/24"]}</code>: firewall one port (SSH, a game port, or one you added) to those IPv4 addresses or ranges. An empty list opens it to anyone. Enforced at the edge in about 30 seconds; a rule on the SSH port also applies to SSH by name.{% endcall %}
+{% call ep("DELETE", "/servers/{id}/ports/{mapping_id}") %}Close a user-added port forward. Managed forwards cannot be closed.{% endcall %}
+{% endcall %}
+{% endcall %}
 
-  <div class="section">
-    <h2 class="lbl">Settings</h2>
-    <div class="eps">
-      <div class="ep"><span class="m put">PUT</span><div><div class="path">/servers/{id}/restart-schedule</div><div class="epd"><span class="mono">{enabled, at}</span> — nightly reboot at "HH:MM" UTC. Game servers wait until nobody's playing.</div></div></div>
-      <div class="ep"><span class="m put">PUT</span><div><div class="path">/servers/{id}/share</div><div class="epd"><span class="mono">{enabled, note}</span> — list the server on the members-only board while it's running.</div></div></div>
-      <div class="ep"><span class="m put">PUT</span><div><div class="path">/account/private-network</div><div class="epd"><span class="mono">{enabled}</span> — let your own servers reach each other on the private network.</div></div></div>
-    </div>
-  </div>
+{% call ui.card("Static sites", id="api-static-sites") %}
+<div class="wy-prose wy-prose--muted"><p>A site that is only files (HTML, CSS, JavaScript, images) doesn't need a server. Upload the folder and Warpyard serves it at <code>https://&lt;name&gt;.{{ base_domain }}</code> with HTTPS. <code>curl -T site.zip -H "Authorization: Bearer $KEY" -H "Content-Type: application/zip" {{ api_base|default("https://app." ~ base_domain ~ "/api/v1") }}/sites/myblog</code></p></div>
+{% call ui.table(endpoint_columns, caption="Static site endpoints") %}
+{% call ep("GET", "/sites") %}List your static sites.{% endcall %}
+{% call ep("PUT", "/sites/{name}") %}Create the site, or replace its content. Body: the zipped folder (<code>Content-Type: application/zip</code>), or JSON <code>{"files": {"index.html": "…"}}</code> for text files. <code>index.html</code> must be at the top level. Live in about 30 seconds.{% endcall %}
+{% call ep("DELETE", "/sites/{name}") %}Delete the site and free its name.{% endcall %}
+{% endcall %}
+{% endcall %}
 
-  <!-- push to deploy -->
-  <div class="section">
-    <h2 class="lbl">Push to deploy</h2>
-    <div class="panel" style="max-width:none; margin:0">
-      <p style="margin:0 0 .7rem; color:var(--muted); font-size:.92rem">
-        Any OS server (Ubuntu / Debian) can become a git push target — Netlify-style, but the build &amp; serve
-        happen on your own box (Caddy + Node). No control-plane builds.
-      </p>
-      <pre class="code"># 1. one time, from your computer — installs the add-on on the server over SSH:
+{% call ui.card("SSH by name and tunnels", id="api-ssh-gateway") %}
+<div class="wy-prose wy-prose--muted"><p>The SSH gateway at <code>{{ gateway_host }}:{{ gateway_port }}</code> signs you in with an SSH key from your account. Use it as a jump host to reach a server by name, with no port to remember: <code>ssh -J {{ gateway_host }}:{{ gateway_port }} root@&lt;name&gt;</code>. It only opens a connection to your own running servers; the SSH session itself is between you and the server. A server's <code>ssh_jump</code> field carries the ready command.</p>
+<p>A tunnel gives a port on your own computer a public address, <code>https://&lt;name&gt;.{{ base_domain }}</code>, while its <code>ssh -R</code> command is running. No server is involved.</p></div>
+{% call ui.table(endpoint_columns, caption="Tunnel endpoints") %}
+{% call ep("GET", "/tunnels") %}List your tunnels, each with its address and the <code>command</code> that attaches it.{% endcall %}
+{% call ep("POST", "/tunnels") %}<code>{name}</code>: create a tunnel. The name shares one namespace with server names.{% endcall %}
+{% call ep("DELETE", "/tunnels/{id}") %}Delete a tunnel and free its name.{% endcall %}
+{% endcall %}
+{% endcall %}
+
+{% call ui.card("Snapshots", id="api-snapshots") %}
+<div class="wy-prose wy-prose--muted"><p>Instant on-host snapshots.</p></div>
+{% call ui.table(endpoint_columns, caption="Snapshot endpoints") %}
+{% call ep("GET", "/servers/{id}/snapshots") %}List a server's snapshots. <code>auto: true</code> marks the platform's automatic safety snapshots.{% endcall %}
+{% call ep("POST", "/servers/{id}/snapshots") %}<code>{name}</code>: take a snapshot now (synchronous).{% endcall %}
+{% call ep("POST", "/servers/{id}/snapshots/{name}/actions/rollback") %}Restore a snapshot. Destructive; the server reboots.{% endcall %}
+{% call ep("DELETE", "/servers/{id}/snapshots/{name}") %}Delete a snapshot.{% endcall %}
+{% call ep("POST", "/servers/{id}/save-image") %}<code>{name}</code>: save the server's disk as a custom image (servers only, not containers; running or stopped; it keeps running). Asynchronous: <code>status</code> goes from building to active, then create servers from its slug with a plan of at least <code>min_disk_gb</code>.{% endcall %}
+{% endcall %}
+{% endcall %}
+
+{% call ui.card("Uptime monitoring and metrics", id="api-monitoring") %}
+{% call ui.table(endpoint_columns, caption="Monitoring and metrics endpoints") %}
+{% call ep("PUT", "/servers/{id}/monitoring") %}<code>{enabled}</code>: uptime checks and email alerts, powered by PoppaPing. An account is set up for your email if you haven't connected one.{% endcall %}
+{% call ep("GET", "/servers/{id}/monitoring?period=24h") %}Uptime percentage and response-time history (24h, 7d, 30d or 90d).{% endcall %}
+{% call ep("GET", "/servers/{id}/metrics?timeframe=hour") %}CPU, memory and network history from the host (hour, day or week).{% endcall %}
+{% call ep("GET", "/servers/{id}/stats?timeframe=hour") %}What the server reports about itself: memory really in use, how full each disk is, and their history. Needs the stats add-on; <code>setup_command</code> in the response installs it.{% endcall %}
+{% endcall %}
+{% endcall %}
+
+{% call ui.card("Settings", id="api-settings") %}
+{% call ui.table(endpoint_columns, caption="Settings endpoints") %}
+{% call ep("PUT", "/servers/{id}/restart-schedule") %}<code>{enabled, at}</code>: nightly reboot at <code>HH:MM</code> UTC. Game servers wait until nobody is playing.{% endcall %}
+{% call ep("PUT", "/servers/{id}/auto-snapshots") %}<code>{enabled}</code>: automatic safety snapshot before a resize, a restore and a scheduled restart (default on; the newest 3 are kept).{% endcall %}
+{% call ep("PUT", "/servers/{id}/autosleep") %}<code>{days}</code>: power off after 1 to 30 idle days and wake on the first web visit (status <code>sleeping</code>; <code>start</code> wakes it too). 0 turns it off.{% endcall %}
+{% call ep("PUT", "/account/private-network") %}<code>{enabled}</code>: let your own servers reach each other on the private network.{% endcall %}
+{% endcall %}
+{% endcall %}
+
+{% call ui.card("Push to deploy", id="api-push-to-deploy") %}
+{% set deploy %}# 1. one time, from your computer: installs the add-on on the server over SSH
 ssh -p &lt;ssh_port&gt; root@{{ settings.EDGE_HOST }} "curl -fsSL {{ settings.PUBLIC_URL }}/setup.sh | bash -s pushdeploy"
 
-# 2. one time, in your project:
+# 2. one time, in your project
 git remote add warpyard ssh://root@{{ settings.EDGE_HOST }}:&lt;ssh_port&gt;/srv/site.git
 
-# 3. every deploy after that:
-git push warpyard main</pre>
-      <p class="note">All three commands — with your server's SSH port already filled in — are on the server's page under
-        <b>Add&#8209;ons</b>. Push <span class="mono">main</span>;
-        if the repo has a <span class="mono">package.json</span> it runs <span class="mono">npm ci &amp;&amp; npm run build</span>
-        and serves <span class="mono">dist/</span> (or build/out/public), otherwise the files as-is.</p>
-    </div>
-  </div>
-
-  <!-- MCP -->
-  <div class="section">
-    <h2 class="lbl">Prefer an AI-native connection?</h2>
-    <div class="panel" style="max-width:none; margin:0">
-      <p style="margin:0 0 .7rem; color:var(--muted); font-size:.92rem">
-        Warpyard is also a <b>Model Context Protocol</b> server — add it to Claude or Cursor and your AI
-        can manage servers directly (OAuth sign-in, no API key to paste).
-      </p>
-      <code class="copy" data-copy="{{ settings.MCP_URL }}/mcp" style="display:block; width:100%">{{ settings.MCP_URL }}/mcp</code>
-      <p class="note">Setup steps (incl. the Claude Code CLI command) are on your <a href="/account">Account</a> page.</p>
-    </div>
-  </div>
+# 3. every deploy after that
+git push warpyard main{% endset %}
+<div class="wy-prose">
+<p class="wy-muted">Any OS server (Ubuntu or Debian) can become a git push target. The build and the serving happen on your own server (Caddy and Node), not on the platform.</p>
+{{ ui.code(deploy, lang="bash", id="wy-code-deploy") }}
+<p class="wy-muted">All three commands, with your server's SSH port filled in, are on the server's page under Add-ons. Push <code>main</code>: if the repository has a <code>package.json</code> it runs <code>npm ci &amp;&amp; npm run build</code> and serves <code>dist/</code> (or build, out or public), otherwise the files as they are.</p>
 </div>
+{% endcall %}
 
-<style>
-  .m{font:700 .6rem/1.6 var(--mono); letter-spacing:.04em; padding:.28rem 0; border-radius:6px; display:inline-block;
-    width:46px; text-align:center; flex:none}
-  .m.get{color:var(--green); background:var(--green-soft)}
-  .m.post{color:var(--accent-2); background:var(--accent-soft)}
-  .m.put{color:var(--accent-2); background:var(--accent-soft)}
-  .m.del{color:var(--red); background:var(--red-soft)}
-  .eps{border-top:1px solid var(--line)}
-  .ep{display:flex; gap:.8rem; align-items:flex-start; padding:.7rem 0; border-bottom:1px solid var(--line)}
-  .ep .path{font-family:var(--mono); font-size:.86rem; color:var(--text)}
-  .ep .epd{color:var(--muted); font-size:.82rem; margin-top:.2rem}
-  pre.code{background:var(--bg); border:1px solid var(--line-2); border-radius:11px; padding:1.1rem; overflow-x:auto;
-    font-family:var(--mono); font-size:.8rem; color:var(--text); line-height:1.65; margin:0}
-  .deflist .val{word-break:normal; overflow-wrap:break-word}
-  .doctabs{display:flex; gap:.3rem; margin:0 0 .5rem}
-  .doctabs a{padding:.45rem .8rem; border-radius:8px; font-size:.85rem; color:var(--muted)}
-  .doctabs a:hover{background:var(--surface-2)}
-  .doctabs a.on{background:var(--surface-2); color:var(--text); font-weight:600}
-</style>
-<script>
-  // click-to-copy is wired globally in base.html
-</script>
+</div>
+</div>
 {% endblock %}

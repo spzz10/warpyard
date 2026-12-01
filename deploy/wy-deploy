@@ -1,0 +1,72 @@
+#!/bin/bash
+# Control-plane deploy, run as root on warpyard-cp. This is the ONLY thing the CI deploy key
+# may do: its authorized_keys entry is
+#   from="<runner ip>",restrict,command="sudo --preserve-env=SSH_ORIGINAL_COMMAND /usr/local/sbin/wy-deploy"
+# and CI sends `deploy <40-hex commit sha>`. The key used to be an unrestricted login with
+# NOPASSWD sudo, and the old job ran pip and a sourced env file as root out of a tree the
+# service user owned (2026-11-13 audit). Now:
+#   * the commit must already be on origin/main (the pipeline tested it);
+#   * code, venv and .git are root-owned and read-only to the `warpyard` service user, so an
+#     app-level compromise cannot plant code that root later runs;
+#   * the env file is read, never sourced.
+# Installed by hand once (sudo install -m 755 deploy/wy-deploy /usr/local/sbin/wy-deploy); it
+# refreshes itself from the deployed tree on every run.
+set -euo pipefail
+umask 022
+
+APP=/opt/warpyard
+UNITS=(warpyard-worker@.service warpyard-workers.target warpyard-dbbackup.service warpyard-dbbackup.timer)
+SERVICES=(warpyard-api warpyard-worker@1 warpyard-worker@2)
+
+read -r verb sha extra <<<"${SSH_ORIGINAL_COMMAND:-${*:-}}"
+if [[ "$verb" != deploy || ! "$sha" =~ ^[0-9a-f]{40}$ || -n "${extra:-}" ]]; then
+  echo "usage: deploy <40-hex commit sha>" >&2
+  exit 2
+fi
+[[ $EUID -eq 0 ]] || { echo "wy-deploy must run as root" >&2; exit 2; }
+
+own() {
+  # everything root-owned, group warpyard, never group/other-writable; the two things the
+  # service user must own or read keep their own modes
+  chown -R root:warpyard "$APP"
+  chmod -R g-w,o-w "$APP"
+  chmod 755 "$APP"
+  chown -R warpyard:warpyard "$APP/.ssh"
+  chmod 700 "$APP/.ssh"
+  chown root:warpyard "$APP/.env.local"
+  chmod 640 "$APP/.env.local"
+  chmod 600 "$APP/.git/config" # holds the read-only fetch credential
+}
+
+own # before git runs as root: the tree was service-owned before this script existed
+git -C "$APP" fetch -q origin main
+git -C "$APP" merge-base --is-ancestor "$sha" origin/main || { echo "refusing $sha: not on origin/main" >&2; exit 3; }
+git -C "$APP" reset -q --hard "$sha"
+own
+
+"$APP/.venv/bin/pip" install -q --disable-pip-version-check -r "$APP/requirements.txt"
+# the service user can no longer write bytecode next to the code, so compile it here
+"$APP/.venv/bin/python" -m compileall -q "$APP/app" "$APP/alembic" || true
+own
+
+# migrations run as the service user, with the DB URL read (not sourced) inside its own shell
+# so the password never appears in a process argument list
+runuser -u warpyard -- /bin/bash -c '
+  cd /opt/warpyard
+  DATABASE_URL="$(grep -m1 "^DATABASE_URL=" .env.local | cut -d= -f2-)"
+  export DATABASE_URL
+  exec .venv/bin/alembic upgrade head'
+
+# unit files live in the repo: install them on every deploy so unit changes reach the host
+for u in "${UNITS[@]}"; do install -m 644 "$APP/deploy/$u" /etc/systemd/system/; done
+install -d -o warpyard -g warpyard -m 700 /var/backups/warpyard
+install -m 755 "$APP/deploy/wy-deploy" /usr/local/sbin/wy-deploy.new && mv -f /usr/local/sbin/wy-deploy.new /usr/local/sbin/wy-deploy
+systemctl daemon-reload
+systemctl enable -q --now warpyard-dbbackup.timer warpyard-workers.target warpyard-worker@1 warpyard-worker@2
+systemctl reset-failed "${SERVICES[@]}" 2>/dev/null || true
+systemctl restart "${SERVICES[@]}"
+
+sleep 4
+systemctl is-active "${SERVICES[@]}" warpyard-dbbackup.timer
+curl -sf -o /dev/null -w 'local /login %{http_code}\n' http://localhost:8000/login
+echo "deployed ${sha:0:8}"

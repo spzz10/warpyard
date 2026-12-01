@@ -1,6 +1,6 @@
 # Game server images (LinuxGSM)
 
-Warpyard hosts game servers, not just websites. The HTTP reverse-proxy (`<name>.<base domain>`,
+Warpyard hosts game servers, not just websites. The HTTP reverse-proxy (`<name>.example.com`,
 port 80) is only for web apps — game servers use **raw TCP/UDP forwards** through the edge (the
 same socat/WireGuard path SSH uses), so any port works.
 
@@ -18,7 +18,7 @@ An image row drives everything (`app/models.Image`):
 On create, the worker adds an `EdgeMapping` per declared port (public port =
 `GAME_FORWARD_BASE + instance.id*4 + idx`, so ≤4 ports/VM). The edge agent renders a socat unit
 + UFW rule per mapping (TCP **and** UDP). `service.connect_info()` turns those mappings into the
-public endpoints (`edge.<base domain>:<port>`) shown on the server page under **Connect / Play**,
+public endpoints (`edge.example.com:<port>`) shown on the server page under **Connect / Play**,
 with the image's guidance rendered underneath.
 
 **Any new image must set `guidance`** so users know how to use it — that's surfaced automatically.
@@ -33,13 +33,26 @@ with the image's guidance rendered underneath.
 3. That's it — it shows up in the "Game servers" group on the create page, gets its ports
    forwarded, and shows a connect address once running.
 
-## Minecraft (the first game) — `slug=minecraft`, template 9003
+## Minecraft (the first game) — `slug=minecraft`, template 9016
 
-Built by `deploy/game-image/build-mc-template.sh` on the tenant host. It bakes LinuxGSM `mcserver` +
-**OpenJDK 25** (current Minecraft needs Java 25), a `mcserver` user, and `warpyard-mc.service`
-which on first boot runs `mcserver auto-install`, accepts the EULA, and starts the server.
+Built by `deploy/game-image/build-mc-template.sh [vmid] [name]` on pve. It bakes LinuxGSM
+`mcserver` + **OpenJDK 25** (current Minecraft needs Java 25), a `mcserver` user, and
+`warpyard-mc.service` which on first boot runs `mcserver auto-install`, accepts the EULA, and
+starts the server.
 
-- **Port:** `tcp:25565` → players connect to `edge.<base domain>:<forwarded-port>` (shown on the page).
+Java comes from Ubuntu's `openjdk-25-jre-headless`, unpinned, so the template carries the build
+that was current on the day it was made, and the build log prints it. **A Java security fix
+means a rebuild under a new vmid** (never reuse one: linked clones pin the old template), a
+boot test of a clone, then `UPDATE images SET template_vmid=<new> WHERE slug='minecraft'` on the
+control plane. Servers that already exist keep their own disk; they get the fix from Ubuntu's
+unattended-upgrades and load it at their next restart.
+
+| Template | Built | Java baked | State |
+|---|---|---|---|
+| 9003 `tpl-mc-lgsm` | 2026-07-11 | 25.0.3+9-2~24.04.2 | superseded; kept while Warpyard #45 is a linked clone of it |
+| 9016 `tpl-mc-lgsm-202611` | 2026-11-20 | 25.0.5.1+2-1~24.04.1 (CVE-2026-114938 fix) | current |
+
+- **Port:** `tcp:25565` → players connect to `edge.example.com:<forwarded-port>` (shown on the page).
 - **RAM:** LGSM `javaram="1024"` (note: LGSM appends the `M` itself — a value like `"1024M"`
   produces the broken `-Xmx1024MM`). Recommend the **wy-2-2** plan or larger.
 - **First boot** downloads the server + generates the world — a few minutes before it answers.
@@ -62,7 +75,7 @@ is `fctrserver`, not `factorioserver`.)
 expand env vars in the executable-path position (→ exit 203). Use a fixed-path wrapper
 (`warpyard-game-ctl`) that reads the env file and execs.
 
-## Example catalog (from the original deployment)
+## Catalog (as of 2026-07-11)
 
 | image | LGSM | status | notes |
 |-------|------|--------|-------|
@@ -74,7 +87,7 @@ expand env vars in the executable-path position (→ exit 203). Use a fixed-path
 | project-zomboid | pzserver | ⏳ deprecated | built, not yet validated (same Steam path as Valheim) |
 
 Non-game **`docker`** image (`category=app`, template 9009): Docker + Compose baked; a container
-on port 80 is served at the server's `<name>.<base domain>` URL. Verified (ran nginx).
+on port 80 is served at the server's `<name>.example.com` URL. Verified (ran nginx).
 
 Deprecated = hidden from the create picker (so no one provisions a broken server); re-activate by
 setting `Image.status="active"` once validated.

@@ -50,7 +50,7 @@ class FakePx:
     def pool_vmids(self):
         return set(self.statuses)
 
-    def vm_status(self, vmid):
+    def vm_status(self, vmid, vt="qemu"):
         return {"status": self.statuses[vmid]}
 
 

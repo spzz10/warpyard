@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
+{#- Branded error page (web.error_page): members see it inside the console shell, everyone
+    else inside the centred auth frame. `title` and `message` are fixed sentences from the handler. -#}
+{% block title %}{{ title }} — Warpyard{% endblock %}
+{% block content %}
+{% if user %}
+{{ ui.page_header(title) }}
+{% call ui.card() %}
+<div class="wy-stack">
+<p>{{ message }}</p>
+<div class="wy-row">{{ ui.button("Go to your servers", "primary", href="/") }}</div>
+</div>
+{% endcall %}
+{% else %}
+{% call ui.card() %}
+<div class="wy-auth__head"><h1 class="wy-auth__title">{{ title }}</h1></div>
+<p>{{ message }}</p>
+{{ ui.button("Sign in", "primary", href="/login", block=True) }}
+{% endcall %}
+{% endif %}
+{% endblock %}

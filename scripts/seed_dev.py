@@ -103,6 +103,111 @@ def main(pubkey_path: str):
                     slug="ubuntu-24.04", name="Ubuntu 24.04 LTS", distro="ubuntu", version="24.04", template_vmid=9012
                 ),
                 Image(slug="debian-12", name="Debian 12", distro="debian", version="12", template_vmid=9013),
+                # more OS images — built by deploy/os-image/build-all.sh from images.txt (docs/OS-IMAGES.md)
+                Image(
+                    slug="ubuntu-22.04",
+                    name="Ubuntu 22.04 LTS",
+                    distro="ubuntu",
+                    version="22.04",
+                    template_vmid=9040,
+                    blurb="Jammy — the previous LTS, supported to 2027",
+                ),
+                Image(
+                    slug="ubuntu-26.04",
+                    name="Ubuntu 26.04 LTS",
+                    distro="ubuntu",
+                    version="26.04",
+                    template_vmid=9041,
+                    blurb="Resolute — the newest LTS",
+                ),
+                Image(
+                    slug="debian-13",
+                    name="Debian 13",
+                    distro="debian",
+                    version="13",
+                    template_vmid=9042,
+                    blurb="Trixie — current Debian stable",
+                ),
+                Image(
+                    slug="fedora-44",
+                    name="Fedora 44",
+                    distro="fedora",
+                    version="44",
+                    template_vmid=9043,
+                    blurb="Fresh packages, 13-month release cycle",
+                ),
+                Image(
+                    slug="almalinux-10",
+                    name="AlmaLinux 10",
+                    distro="almalinux",
+                    version="10",
+                    template_vmid=9044,
+                    blurb="RHEL 10 compatible, supported to 2035",
+                ),
+                Image(
+                    slug="rocky-10",
+                    name="Rocky Linux 10",
+                    distro="rocky",
+                    version="10",
+                    template_vmid=9045,
+                    blurb="RHEL 10 compatible, supported to 2035",
+                ),
+                Image(
+                    slug="centos-stream-10",
+                    name="CentOS Stream 10",
+                    distro="centos",
+                    version="10-stream",
+                    template_vmid=9046,
+                    blurb="Upstream of RHEL 10 — rolling-ish",
+                ),
+                Image(
+                    slug="arch",
+                    name="Arch Linux",
+                    distro="arch",
+                    version="rolling",
+                    template_vmid=9047,
+                    blurb="Rolling release — pacman -Syu often",
+                ),
+                Image(
+                    slug="alpine-3.24",
+                    name="Alpine 3.24",
+                    distro="alpine",
+                    version="3.24",
+                    template_vmid=9048,
+                    blurb="Tiny, musl/busybox, boots in seconds",
+                ),
+                Image(
+                    slug="opensuse-leap-16",
+                    name="openSUSE Leap 16",
+                    distro="opensuse",
+                    version="16.0",
+                    template_vmid=9049,
+                    blurb="SUSE-family stable, zypper + YaST-less",
+                ),
+                # LXC containers (docs/CT-IMAGES.md) — provision from an ostemplate tarball,
+                # not a template clone. No end-to-end TLS (no cloud-init); always unprivileged.
+                Image(
+                    slug="ubuntu-24.04-ct",
+                    name="Ubuntu 24.04 (Container)",
+                    distro="ubuntu",
+                    version="24.04",
+                    template_vmid=0,
+                    virt="lxc",
+                    ostemplate="local:vztmpl/wy-ubuntu-24.04-ct.tar.zst",
+                    min_disk_gb=8,
+                    blurb="Starts in seconds · light on memory · shares the host kernel",
+                ),
+                Image(
+                    slug="debian-12-ct",
+                    name="Debian 12 (Container)",
+                    distro="debian",
+                    version="12",
+                    template_vmid=0,
+                    virt="lxc",
+                    ostemplate="local:vztmpl/wy-debian-12-ct.tar.zst",
+                    min_disk_gb=8,
+                    blurb="Starts in seconds · light on memory · shares the host kernel",
+                ),
                 # push-to-deploy golden image (docs/DEPLOY-IMAGE.md) — the Deploy card keys
                 # off this exact slug (service.DEPLOY_IMAGE_SLUG)
                 Image(
@@ -113,13 +218,33 @@ def main(pubkey_path: str):
                     template_vmid=9002,
                     category="app",
                 ),
+                # single-node Kubernetes (deploy/k3s-image, docs/APP-IMAGES.md) — the API port is
+                # forwarded on the edge; {endpoint} in guidance becomes that public address
+                Image(
+                    slug="k3s",
+                    name="k3s (Kubernetes)",
+                    distro="ubuntu",
+                    version="24.04",
+                    template_vmid=9060,
+                    category="app",
+                    ports="tcp:6443",
+                    default_plan="wy-2-4",
+                    blurb="Single-node Kubernetes with Traefik ingress",
+                    guidance=(
+                        "First boot installs k3s — give it 3-5 minutes. kubectl works on the server right away "
+                        "(SSH in). To use it from your machine: scp /root/kubeconfig.yaml over your SSH address "
+                        "and set its server line to https://{endpoint} (that is the Kubernetes API through the "
+                        "edge). Any Ingress you create is served at your server's URL by Traefik; the placeholder "
+                        "page is namespace wy-placeholder. Details: /root/CREDENTIALS.txt."
+                    ),
+                ),
                 # game servers (LinuxGSM) — see docs/GAME-IMAGES.md. default_plan pre-sizes the VM.
                 Image(
                     slug="minecraft",
                     name="Minecraft (LinuxGSM)",
                     distro="ubuntu",
                     version="24.04",
-                    template_vmid=9003,
+                    template_vmid=9016,
                     category="game",
                     lgsm_game="mcserver",
                     ports="tcp:25565",

@@ -1,0 +1,185 @@
+/* servers.css — page styles for the Servers list, the create-server flow, resize and the setup
+   guide (Phase 3; loaded by base.html after wy.css, tokens only). Only layout that no primitive
+   covers lives here: the quota row and filter row on the list, the create page's two-column grid
+   with its sticky summary, radio fieldsets, the details-as-card disclosure and the setup-guide
+   stepper. Everything else on these pages is a primitive from wy.css. */
+
+/* ---- Overview: quota as rings, then how the servers are doing ---- */
+.wy-overview { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wy-space-6) var(--wy-space-12); }
+.wy-overview__rings { display: flex; flex-wrap: wrap; gap: var(--wy-space-4) var(--wy-space-8); }
+.wy-ring-stat { display: flex; align-items: center; gap: var(--wy-space-3); min-width: 0; }
+.wy-ring { flex: none; width: var(--wy-space-12); height: var(--wy-space-12); }
+.wy-ring__track { stroke: var(--wy-border-strong); stroke-width: 3; }
+.wy-ring__fill { stroke: var(--wy-accent); stroke-width: 3; stroke-linecap: round; }
+.wy-ring-stat--warn .wy-ring__fill { stroke: var(--wy-warning-fg); }
+.wy-ring-stat--over .wy-ring__fill { stroke: var(--wy-danger-fg); }
+.wy-ring-stat__text { display: flex; flex-direction: column; min-width: 0; }
+.wy-ring-stat__value { color: var(--wy-text); font-size: var(--wy-text-2xl); font-weight: var(--wy-weight-semibold); line-height: var(--wy-leading-tight); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wy-ring-stat--over .wy-ring-stat__value { color: var(--wy-danger-fg); }
+.wy-ring-stat__of { color: var(--wy-text-muted); font-size: var(--wy-text-sm); font-weight: var(--wy-weight-normal); }
+.wy-ring-stat__label { color: var(--wy-text-muted); font-size: var(--wy-text-sm); line-height: var(--wy-leading); }
+.wy-overview__counts { display: flex; flex-wrap: wrap; gap: var(--wy-space-3) var(--wy-space-8); margin: 0 0 0 auto; }
+.wy-count { display: flex; flex-direction: column-reverse; min-width: 0; }
+.wy-count > dt { color: var(--wy-text-muted); font-size: var(--wy-text-sm); line-height: var(--wy-leading); white-space: nowrap; }
+.wy-count > dd { margin: 0; color: var(--wy-text); font-size: var(--wy-text-2xl); font-weight: var(--wy-weight-semibold); line-height: var(--wy-leading-tight); font-variant-numeric: tabular-nums; }
+.wy-count--running > dd { color: var(--wy-success-fg); }
+.wy-count--attention > dd { color: var(--wy-danger-fg); }
+@media (max-width: 639px) { .wy-overview__counts { margin-left: 0; } }
+
+/* ---- What kind of thing a row is: a small tile in the kind's own hue. --wy-kind is set per
+   row from data-type and also colours that row's CPU trace. ---- */
+.wy-srv-list tr[data-type], .wy-kind--server { --wy-kind: var(--wy-kind-server); }
+.wy-srv-list tr[data-type="container"], .wy-kind--container { --wy-kind: var(--wy-kind-container); }
+.wy-srv-list tr[data-type="app"], .wy-kind--app { --wy-kind: var(--wy-kind-app); }
+.wy-srv-list tr[data-type="game"], .wy-kind--game { --wy-kind: var(--wy-kind-game); }
+.wy-kind--site { --wy-kind: var(--wy-kind-site); }
+.wy-kind { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--wy-space-8); height: var(--wy-space-8); border: 1px solid var(--wy-border-strong); border-radius: var(--wy-radius-md); color: var(--wy-kind); }
+.wy-kind--lg { width: calc(var(--wy-space-8) + var(--wy-space-2)); height: calc(var(--wy-space-8) + var(--wy-space-2)); margin-right: var(--wy-space-3); vertical-align: middle; }
+.wy-srv-name__wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--wy-space-3); align-items: center; }
+.wy-srv-name__wrap > .wy-kind { grid-row: 1 / span 3; align-self: start; }
+.wy-srv-name__wrap > :not(.wy-kind) { grid-column: 2; }
+/* CPU trace: a line in the kind's hue and the latest value. */
+.wy-spark { display: inline-flex; align-items: center; gap: var(--wy-space-2); }
+.wy-spark__line { width: calc(var(--wy-space-16) * 1.75); /* 112 */ height: var(--wy-space-6); overflow: visible; }
+.wy-spark__area { fill: var(--wy-kind); opacity: 0.14; stroke: none; }
+.wy-spark__line polyline { stroke: var(--wy-kind); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.wy-spark__now { min-width: calc(var(--wy-space-8) + var(--wy-space-1)); color: var(--wy-text-muted); font-size: var(--wy-text-xs); text-align: right; }
+
+/* ---- Servers list ---- */
+.wy-srv-quotas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--wy-space-16) * 3)), 1fr)); /* min 192 */ gap: var(--wy-space-4) var(--wy-space-8); }
+.wy-srv-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--wy-space-3); }
+.wy-srv-filters > .wy-field { flex: 1 1 calc(var(--wy-space-16) * 2.5); /* 160 */ max-width: calc(var(--wy-space-16) * 4); /* 256 */ }
+/* A filtered-out row stays hidden in the stacked layout too (wy.css turns rows into blocks there). */
+.wy-srv-list tr[hidden] { display: none; }
+/* One line per server: the name over its hostname, the size over its image. Nothing in a row wraps
+   at desktop width, so every row is the same height and the columns read straight down. */
+.wy-srv-list .wy-table td { padding-top: var(--wy-space-2); padding-bottom: var(--wy-space-2); }
+.wy-srv-name__label { display: block; max-width: calc(var(--wy-space-16) * 4); /* 256 */ overflow: hidden; font-size: var(--wy-text-md); font-weight: var(--wy-weight-semibold); text-overflow: ellipsis; white-space: nowrap; }
+/* Tags: small chips under a server's name in the list and under its header line. */
+.wy-srv-tags { display: flex; flex-wrap: wrap; gap: var(--wy-space-1); margin-top: var(--wy-space-1); }
+.wy-tag { display: inline-block; padding: 0 var(--wy-space-2); border: 1px solid var(--wy-border-strong); border-radius: var(--wy-radius-pill); color: var(--wy-text-muted); font-family: var(--wy-font-mono); font-size: var(--wy-text-xs); line-height: calc(var(--wy-space-4) + var(--wy-space-1)); white-space: nowrap; }
+.wy-srv-name__lock { margin-left: var(--wy-space-1); color: var(--wy-text-muted); vertical-align: baseline; }
+.wy-srv-name__host { gap: var(--wy-space-1); color: var(--wy-text-muted); font-size: var(--wy-text-xs); }
+.wy-srv-name__host a { color: inherit; text-decoration: none; }
+.wy-srv-name__host a:hover { color: var(--wy-accent-hover); text-decoration: underline; }
+.wy-srv-size__plan, .wy-srv-size__image { display: block; white-space: nowrap; }
+.wy-srv-size__image { color: var(--wy-text-muted); font-size: var(--wy-text-xs); }
+/* Tablet: Created gives way (it is on the server's own page) and the players chip may drop under
+   the type, so the table fits without sideways scrolling. */
+@media (min-width: 640px) and (max-width: 1399px) {
+  .wy-srv-list .wy-table .wy-srv-created, .wy-srv-list .wy-table th[data-key="created"] { display: none; }
+  .wy-srv-list .wy-table .wy-srv-cpu, .wy-srv-list .wy-table th[data-key="cpu"] { display: none; }
+  .wy-srv-list .wy-table .wy-srv-size__image { white-space: normal; }
+}
+/* Phone: each server is a compact block (name over hostname, then size, then status, type and
+   SSH on one line) instead of one labelled line per column. */
+@media (max-width: 639px) {
+  .wy-srv-list .wy-table--stack tr[data-type]:not([hidden]) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "name name actions" "size size size" "status status ssh"; align-items: center; gap: var(--wy-space-1) var(--wy-space-3); padding: var(--wy-space-3) var(--wy-space-4); }
+  .wy-srv-list .wy-table--stack tr[data-type] td { display: block; padding: 0; text-align: left; }
+  .wy-srv-list .wy-table--stack tr[data-type] td::before { content: none; }
+  .wy-srv-list .wy-table--stack tr[data-type] td.wy-srv-name { grid-area: name; min-width: 0; }
+  .wy-srv-list .wy-table--stack tr[data-type] td[data-label="Status"] { grid-area: status; }
+  .wy-srv-list .wy-table--stack tr[data-type] td.wy-table__actions { grid-area: actions; align-self: start; justify-self: end; }
+  .wy-srv-list .wy-table--stack tr[data-type] td.wy-srv-size { grid-area: size; color: var(--wy-text-muted); }
+  .wy-srv-list .wy-table--stack tr[data-type] td.wy-srv-cpu { display: none; }
+  .wy-srv-list .wy-table--stack tr[data-type] td[data-label="SSH"] { grid-area: ssh; justify-self: end; }
+  .wy-srv-list .wy-table--stack tr[data-type] td.wy-srv-created { display: none; }
+  .wy-srv-list .wy-table--stack td > .wy-row { justify-content: flex-start; }
+  .wy-srv-list .wy-table--stack .wy-srv-name__host { flex-wrap: nowrap; }
+  .wy-srv-list .wy-table--stack .wy-srv-name__label { max-width: 100%; }
+  .wy-srv-list .wy-table--stack td[data-label="Status"] > .wy-row { flex-wrap: wrap; gap: var(--wy-space-1); }
+  .wy-srv-list .wy-table--stack .wy-srv-name__host .wy-mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wy-srv-size__plan, .wy-srv-size__image { display: inline; font-size: var(--wy-text-xs); white-space: normal; }
+  .wy-srv-size__plan::after { content: " · "; }
+}
+/* Empty list: three starting points, each a whole-card link. */
+.wy-start { display: flex; flex-direction: column; gap: var(--wy-space-3); padding: var(--wy-space-8) var(--wy-space-4); }
+.wy-start__title { margin: 0; color: var(--wy-text); font-size: var(--wy-text-xl); font-weight: var(--wy-weight-semibold); line-height: var(--wy-leading-tight); }
+.wy-start__lede { margin: 0; color: var(--wy-text-muted); font-size: var(--wy-text-md); }
+.wy-start__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--wy-space-16) * 3.5)), 1fr)); /* min 224 */ gap: var(--wy-space-3); margin: var(--wy-space-2) 0; }
+.wy-start__item { display: flex; flex-direction: column; gap: var(--wy-space-1); padding: var(--wy-space-4); border: 1px solid var(--wy-border-strong); border-radius: var(--wy-radius-md); background: var(--wy-surface-raised); color: var(--wy-text); text-decoration: none; transition: border-color var(--wy-motion-fast) var(--wy-ease), background-color var(--wy-motion-fast) var(--wy-ease); }
+.wy-start__item:hover { border-color: var(--wy-accent-border); background: var(--wy-accent-subtle); color: var(--wy-text); }
+.wy-start__item > .wy-icon { margin-bottom: var(--wy-space-2); color: var(--wy-accent); }
+.wy-start__name { font-size: var(--wy-text-md); font-weight: var(--wy-weight-semibold); }
+.wy-start__meta { color: var(--wy-text-muted); font-size: var(--wy-text-sm); }
+@media (min-width: 640px) { .wy-start { padding: var(--wy-space-8) var(--wy-space-6); } }
+/* The auto-sleep banner slot (server page, refreshed out of band): empty means nothing to show. */
+.wy-sleep-banner:empty { display: none; }
+
+/* ---- Narrow pages: resize and the setup guide ---- */
+.wy-page-narrow { max-width: calc(var(--wy-space-16) * 11); /* 704 */ }
+.wy-page-narrow p { margin: 0; }
+
+/* ---- Create server: sections on the left, the summary sticky on the right from 1024 ---- */
+.wy-create { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--wy-space-4); align-items: start; margin: 0; }
+.wy-create__main { display: flex; flex-direction: column; gap: var(--wy-space-4); min-width: 0; }
+.wy-create__side { min-width: 0; }
+@media (min-width: 1024px) {
+  .wy-create { grid-template-columns: minmax(0, 1fr) calc(var(--wy-space-16) * 5); /* 320 */ gap: var(--wy-space-6); }
+  .wy-create__side { position: sticky; top: calc(var(--wy-topbar) + var(--wy-space-6)); }
+}
+.wy-create__hint { color: var(--wy-text-muted); font-size: var(--wy-text-sm); font-weight: var(--wy-weight-normal); }
+
+/* Plans as comparable rows: when the column is wide enough the specs become right-aligned cells
+   under a header; on a narrow column each plan keeps its one line of text. */
+.wy-plan-list { display: flex; flex-direction: column; gap: var(--wy-space-2); container-type: inline-size; }
+.wy-plan-list__head, .wy-plan-list__cell { display: none; }
+.wy-plan-list + .wy-help { margin-top: var(--wy-space-3); }
+@container (min-width: 520px) {
+  .wy-plan-list__head, .wy-plan-list .wy-option { display: grid; grid-template-columns: auto minmax(0, 1fr) repeat(4, calc(var(--wy-space-16) + var(--wy-space-4))); /* 4 x 80 */ column-gap: var(--wy-space-3); align-items: center; }
+  .wy-plan-list__head { padding: 0 var(--wy-space-4); color: var(--wy-text-muted); font-size: var(--wy-text-xs); font-weight: var(--wy-weight-medium); }
+  .wy-plan-list__head > span:first-child { grid-column: 1 / span 2; }
+  .wy-plan-list__head > span:not(:first-child), .wy-plan-list__cell { text-align: right; }
+  .wy-plan-list .wy-option { border-radius: var(--wy-radius-md); }
+  .wy-plan-list .wy-option::before { grid-row: 1; margin-top: 0; }
+  .wy-plan-list .wy-option__meta { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .wy-plan-list__cell { display: block; color: var(--wy-text); font-family: var(--wy-font-mono); font-size: var(--wy-text-sm); font-variant-numeric: tabular-nums; }
+  .wy-plan-list .wy-option__tag { grid-column: 2; grid-row: 2; }
+  .wy-plan-list .wy-option--disabled .wy-plan-list__cell, .wy-plan-list .wy-option:has(.wy-option__input:disabled) .wy-plan-list__cell { color: var(--wy-text-disabled); }
+}
+/* Summary: quota bars and the over-quota note, then the API equivalent under the card. */
+.wy-create__quota { display: flex; flex-direction: column; gap: var(--wy-space-3); margin-top: var(--wy-space-4); padding-top: var(--wy-space-4); border-top: 1px solid var(--wy-border); }
+.wy-create__quota-title { margin: 0; color: var(--wy-text-muted); font-size: var(--wy-text-sm); font-weight: var(--wy-weight-medium); }
+.wy-create__quota + .wy-notice { margin-top: var(--wy-space-4); }
+.wy-create__quota + .wy-notice[hidden] { display: none; }
+.wy-create__api { margin-top: var(--wy-space-4); }
+.wy-create__api > summary { font-size: var(--wy-text-md); }
+.wy-create__api .wy-disclosure__body { padding: var(--wy-space-4); }
+.wy-create__api pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Image groups are link targets (the empty servers list links to #images-app): keep them clear of the sticky top bar. */
+.wy-create__group[id] { scroll-margin-top: calc(var(--wy-topbar) + var(--wy-space-4)); }
+/* Radio groups: one fieldset per group with its legend as the section label. */
+.wy-create__group { min-width: 0; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.wy-create__group + .wy-create__group { margin-top: var(--wy-space-6); }
+.wy-create__group + .wy-help { margin-top: var(--wy-space-6); }
+.wy-create__group > .wy-help { margin-top: var(--wy-space-3); }
+.wy-create__legend { display: block; margin: 0 0 var(--wy-space-3); padding: 0; color: var(--wy-text-muted); font-size: var(--wy-text-sm); font-weight: var(--wy-weight-medium); line-height: var(--wy-leading); }
+.wy-create__legend + .wy-help { margin: calc(var(--wy-space-2) * -1) 0 var(--wy-space-3); }
+
+/* Disclosure styled as a card: the advanced options on /new (the details keeps the class the
+   tests pin) and the key how-to on the setup guide. */
+.wy-create .adv, .wy-disclosure { border: 1px solid var(--wy-border); border-radius: var(--wy-radius-lg); background: var(--wy-surface); }
+.wy-create .adv > summary, .wy-disclosure > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wy-space-2) var(--wy-space-3); padding: var(--wy-space-3) var(--wy-space-4); border-radius: inherit; color: var(--wy-text); font-size: var(--wy-text-lg); font-weight: var(--wy-weight-semibold); line-height: var(--wy-leading-tight); list-style: none; cursor: pointer; }
+.wy-create .adv > summary::-webkit-details-marker, .wy-disclosure > summary::-webkit-details-marker { display: none; }
+.wy-create .adv > summary:hover, .wy-disclosure > summary:hover { background: var(--wy-surface-sunken); }
+.wy-create .adv > summary:focus-visible, .wy-disclosure > summary:focus-visible { outline: 2px solid var(--wy-focus); outline-offset: 2px; }
+.wy-create .adv > summary > .wy-icon, .wy-disclosure > summary > .wy-icon { margin-left: auto; color: var(--wy-text-muted); transition: rotate var(--wy-motion-fast) var(--wy-ease); }
+.wy-create .adv[open] > summary, .wy-disclosure[open] > summary { border-bottom: 1px solid var(--wy-border); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.wy-create .adv[open] > summary > .wy-icon, .wy-disclosure[open] > summary > .wy-icon { rotate: 180deg; }
+.wy-disclosure__body { display: flex; flex-direction: column; gap: var(--wy-space-3); padding: var(--wy-space-4); }
+.wy-disclosure__body > * { margin: 0; }
+.wy-disclosure__body h3 { margin-top: var(--wy-space-2); color: var(--wy-text); font-size: var(--wy-text-md); font-weight: var(--wy-weight-semibold); line-height: var(--wy-leading-tight); }
+.wy-disclosure__body h3:first-child { margin-top: 0; }
+@media (min-width: 640px) {
+  .wy-create .adv > summary, .wy-disclosure > summary { padding-left: var(--wy-space-6); padding-right: var(--wy-space-6); }
+  .wy-disclosure__body { padding: var(--wy-space-6); }
+}
+
+/* ---- Setup guide stepper: numbered badges, the current step in accent, done steps in green ---- */
+.wy-stepper { display: flex; flex-wrap: wrap; gap: var(--wy-space-3) var(--wy-space-6); margin: 0 0 var(--wy-space-6); padding: 0; list-style: none; color: var(--wy-text-muted); font-size: var(--wy-text-sm); line-height: var(--wy-leading); }
+.wy-stepper li { display: inline-flex; align-items: center; gap: var(--wy-space-2); }
+.wy-stepper .step-n { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--wy-space-6); height: var(--wy-space-6); border: 1px solid var(--wy-border-strong); border-radius: 50%; background: var(--wy-surface); color: var(--wy-text-muted); font-size: var(--wy-text-xs); font-weight: var(--wy-weight-semibold); font-variant-numeric: tabular-nums; }
+.wy-stepper .on { color: var(--wy-text); font-weight: var(--wy-weight-medium); }
+.wy-stepper .on .step-n { border-color: var(--wy-accent); background: var(--wy-accent); color: var(--wy-text-on-accent); }
+.wy-stepper .done .step-n { border-color: var(--wy-success-border); background: var(--wy-success-bg); color: var(--wy-success-fg); }

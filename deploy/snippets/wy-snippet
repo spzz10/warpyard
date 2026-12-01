@@ -1,0 +1,41 @@
+#!/bin/sh
+# wy-snippet — put/rm Warpyard cloud-init user-data snippets on the PVE node.
+#
+# Install on the node as /usr/local/sbin/wy-snippet (mode 0755) and pin it as the forced
+# command of the control plane's snippet key in /root/.ssh/authorized_keys:
+#   command="/usr/local/sbin/wy-snippet",restrict ssh-ed25519 AAAA... warpyard-snippets
+# The control plane runs `ssh node wy-snippet put|rm wy-user-<vmid>.yml` (content on stdin);
+# with the forced command in place the request arrives in SSH_ORIGINAL_COMMAND and only
+# those two operations, on that filename pattern, in this one directory, are possible.
+set -eu
+set -f  # no globbing while splitting SSH_ORIGINAL_COMMAND
+DIR=${WY_SNIPPET_DIR:-/var/lib/vz/snippets}
+
+if [ -n "${SSH_ORIGINAL_COMMAND:-}" ]; then
+  # shellcheck disable=SC2086
+  set -- $SSH_ORIGINAL_COMMAND
+  [ "${1:-}" = "wy-snippet" ] && shift
+fi
+op=${1:-}
+name=${2:-}
+
+case "$name" in
+  */*|*..*|"") echo "wy-snippet: bad name" >&2; exit 2 ;;
+  wy-user-[0-9]*.yml) ;;
+  *) echo "wy-snippet: bad name" >&2; exit 2 ;;
+esac
+
+case "$op" in
+  put)
+    umask 022
+    cat > "$DIR/.$name.tmp"
+    mv -f "$DIR/.$name.tmp" "$DIR/$name"
+    ;;
+  rm)
+    rm -f "$DIR/$name"
+    ;;
+  *)
+    echo "usage: wy-snippet put|rm wy-user-<vmid>.yml  (put reads the file from stdin)" >&2
+    exit 2
+    ;;
+esac

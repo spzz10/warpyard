@@ -1,0 +1,587 @@
+{#-
+  /_design: every primitive in every variant and state (design/DESIGN-SYSTEM.md section 8), in the
+  contract's order, each with a caption naming the macro call. Live examples run on wy.js. The
+  token section reads tokens.css and computes its ratios in app/routes/design.py (nothing here is
+  copied from TOKENS.md). Gallery-only classes are wy-g-* and live in the head block, tokens only.
+-#}
+{% extends "design/_base.html" %}
+{% import "components/ui.html" as ui with context %}
+{% import "components/shell.html" as shell with context %}
+{% set sections = [
+  ("tokens", "Colour tokens"), ("type", "Typography"), ("space", "Spacing and radius"), ("icons", "Icons"),
+  ("buttons", "Buttons"), ("fields", "Fields"), ("checks", "Checks and switches"), ("options", "Option cards"),
+  ("menu", "Menu"), ("page-header", "Page header"), ("card", "Card"), ("tabs", "Tabs"),
+  ("breadcrumbs", "Breadcrumbs"), ("dialog", "Dialog, sheet and confirm"), ("table", "Table"), ("badges", "Badges"),
+  ("kv", "Key-value"), ("stats", "Stats"), ("quota", "Quota bars"), ("code", "Code, command and kbd"),
+  ("toasts", "Toasts"), ("tooltip", "Tooltip"), ("empty", "Empty state"), ("skeleton", "Skeleton"),
+  ("shell", "Shell preview"), ("donts", "Do not")
+] %}
+{% block title %}Design system{% endblock %}
+{% block head %}
+<style>
+  .wy-g-layout { display: grid; grid-template-columns: 1fr; gap: var(--wy-space-6); align-items: start; }
+  .wy-g-index { min-width: 0; }
+  .wy-g-index ol { display: flex; gap: var(--wy-space-1); margin: 0; padding: 0 0 var(--wy-space-2); list-style: none; overflow-x: auto; scrollbar-width: thin; }
+  .wy-g-index a { display: block; padding: var(--wy-space-1) var(--wy-space-2); border-radius: var(--wy-radius-md); color: var(--wy-text-muted); font-size: var(--wy-text-sm); text-decoration: none; white-space: nowrap; }
+  .wy-g-index a:hover { background: var(--wy-surface-sunken); color: var(--wy-text); }
+  .wy-g-index a:focus-visible { outline: 2px solid var(--wy-focus); outline-offset: calc(var(--wy-space-1) * -0.5); }
+  .wy-g-index__group { margin: var(--wy-space-3) 0 var(--wy-space-1); padding: 0 var(--wy-space-2); color: var(--wy-text-muted); font-size: var(--wy-text-xs); font-weight: var(--wy-weight-medium); white-space: nowrap; }
+  .wy-g-sections { min-width: 0; }
+  .wy-g-section { margin: 0 0 var(--wy-space-12); scroll-margin-top: calc(var(--wy-topbar) + var(--wy-space-4)); }
+  .wy-g-section__title { margin: 0 0 var(--wy-space-2); font-size: var(--wy-text-xl); font-weight: var(--wy-weight-semibold); line-height: var(--wy-leading-tight); }
+  .wy-g-caption { margin: 0 0 var(--wy-space-4); color: var(--wy-text-muted); font-size: var(--wy-text-sm); line-height: var(--wy-leading); }
+  .wy-g-caption code, .wy-g-code { font-family: var(--wy-font-mono); font-size: var(--wy-text-xs); }
+  .wy-g-example { padding: var(--wy-space-4); border: 1px solid var(--wy-border); border-radius: var(--wy-radius-lg); }
+  .wy-g-example + .wy-g-caption { margin-top: var(--wy-space-4); }
+  .wy-g-label { margin: 0 0 var(--wy-space-2); color: var(--wy-text-muted); font-size: var(--wy-text-xs); font-weight: var(--wy-weight-medium); }
+  .wy-g-example > .wy-g-label:not(:first-child) { margin-top: var(--wy-space-6); }
+  .wy-g-grid { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--wy-space-4); }
+  .wy-g-col { flex: 1 1 calc(var(--wy-space-16) * 4); min-width: 0; max-width: calc(var(--wy-space-16) * 7); }
+  .wy-g-narrow { max-width: calc(var(--wy-space-16) * 6); }
+  .wy-g-example .wy-stack > p { margin: 0; }
+  .wy-g-status { display: inline-flex; align-items: center; gap: var(--wy-space-2); }
+  .wy-g-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--wy-space-16) * 2), 1fr)); gap: var(--wy-space-3); }
+  .wy-g-swatch { min-width: 0; }
+  .wy-g-swatch__chip { height: var(--wy-space-12); border: 1px solid var(--wy-border); border-radius: var(--wy-radius-md); }
+  .wy-g-swatch__name { display: block; margin-top: var(--wy-space-1); font-family: var(--wy-font-mono); font-size: var(--wy-text-xs); overflow-wrap: anywhere; }
+  .wy-g-swatch__values { display: block; color: var(--wy-text-muted); font-family: var(--wy-font-mono); font-size: var(--wy-text-xs); }
+  {% for t in palette.semantic %}.wy-g-swatch__chip[data-token="{{ t.name }}"] { background: var({{ t.name }}); }
+  {% endfor %}{% for steps in palette.scales.values() %}{% for t in steps %}.wy-g-swatch__chip[data-token="{{ t.name }}"] { background: var({{ t.name }}); }
+  {% endfor %}{% endfor %}
+  .wy-g-type { display: flex; flex-direction: column; gap: var(--wy-space-3); }
+  .wy-g-type__row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--wy-space-3); }
+  .wy-g-type__meta { flex: none; width: calc(var(--wy-space-16) * 3); color: var(--wy-text-muted); font-family: var(--wy-font-mono); font-size: var(--wy-text-xs); }
+  .wy-g-type__sample { min-width: 0; margin: 0; line-height: var(--wy-leading-tight); overflow-wrap: anywhere; }
+  .wy-g-type__sample--xs { font-size: var(--wy-text-xs); }
+  .wy-g-type__sample--sm { font-size: var(--wy-text-sm); }
+  .wy-g-type__sample--md { font-size: var(--wy-text-md); }
+  .wy-g-type__sample--lg { font-size: var(--wy-text-lg); }
+  .wy-g-type__sample--xl { font-size: var(--wy-text-xl); }
+  .wy-g-type__sample--2xl { font-size: var(--wy-text-2xl); }
+  .wy-g-type__sample--3xl { font-size: var(--wy-text-3xl); }
+  .wy-g-type__sample--mono { font-family: var(--wy-font-mono); font-variant-numeric: tabular-nums; }
+  .wy-g-space { display: flex; flex-direction: column; gap: var(--wy-space-2); }
+  .wy-g-space__row { display: flex; align-items: center; gap: var(--wy-space-3); }
+  .wy-g-space__bar { flex: none; height: var(--wy-space-4); border-radius: var(--wy-radius-sm); background: var(--wy-accent); }
+  .wy-g-space__bar--1 { width: var(--wy-space-1); }
+  .wy-g-space__bar--2 { width: var(--wy-space-2); }
+  .wy-g-space__bar--3 { width: var(--wy-space-3); }
+  .wy-g-space__bar--4 { width: var(--wy-space-4); }
+  .wy-g-space__bar--6 { width: var(--wy-space-6); }
+  .wy-g-space__bar--8 { width: var(--wy-space-8); }
+  .wy-g-space__bar--12 { width: var(--wy-space-12); }
+  .wy-g-space__bar--16 { width: var(--wy-space-16); }
+  .wy-g-radius { display: flex; flex-wrap: wrap; gap: var(--wy-space-4); }
+  .wy-g-radius__box { display: flex; align-items: center; justify-content: center; width: calc(var(--wy-space-16) + var(--wy-space-8)); height: var(--wy-space-12); border: 1px solid var(--wy-border-control); background: var(--wy-surface); color: var(--wy-text-muted); font-family: var(--wy-font-mono); font-size: var(--wy-text-xs); }
+  .wy-g-radius__box--sm { border-radius: var(--wy-radius-sm); }
+  .wy-g-radius__box--md { border-radius: var(--wy-radius-md); }
+  .wy-g-radius__box--lg { border-radius: var(--wy-radius-lg); }
+  .wy-g-radius__box--pill { border-radius: var(--wy-radius-pill); }
+  .wy-g-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--wy-space-16) + var(--wy-space-8)), 1fr)); gap: var(--wy-space-2); }
+  .wy-g-icon { display: flex; flex-direction: column; align-items: center; gap: var(--wy-space-2); padding: var(--wy-space-3) var(--wy-space-1); border: 1px solid var(--wy-border); border-radius: var(--wy-radius-md); background: var(--wy-surface); }
+  .wy-g-icon__name { max-width: 100%; color: var(--wy-text-muted); font-family: var(--wy-font-mono); font-size: var(--wy-text-xs); overflow-wrap: anywhere; text-align: center; }
+  .wy-g-toasts { display: flex; flex-direction: column; gap: var(--wy-space-2); max-width: calc(var(--wy-space-12) * 7.5); }
+  .wy-g-shell { position: relative; isolation: isolate; height: calc(var(--wy-space-16) * 7); overflow: hidden; border: 1px solid var(--wy-border); border-radius: var(--wy-radius-lg); }
+  .wy-g-shell .wy-shell { min-height: 100%; height: 100%; }
+  .wy-g-shell .wy-sidebar { height: 100%; }
+  .wy-g-donts { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--wy-space-16) * 4), 1fr)); gap: var(--wy-space-3); margin: 0; padding: 0; list-style: none; }
+  .wy-g-donts li { padding: var(--wy-space-3) var(--wy-space-4); border: 1px solid var(--wy-border); border-radius: var(--wy-radius-md); background: var(--wy-surface); color: var(--wy-text-muted); font-size: var(--wy-text-sm); line-height: var(--wy-leading); }
+  .wy-g-donts b { display: block; color: var(--wy-text); font-weight: var(--wy-weight-medium); }
+  @media (min-width: 1024px) {
+    .wy-g-layout { grid-template-columns: calc(var(--wy-space-16) * 3) 1fr; gap: var(--wy-space-8); }
+    .wy-g-index { position: sticky; top: calc(var(--wy-topbar) + var(--wy-space-6)); max-height: calc(100vh - var(--wy-topbar) - var(--wy-space-8)); overflow-y: auto; }
+    .wy-g-index ol { flex-direction: column; gap: 0; padding: 0; overflow: visible; }
+    .wy-g-example { padding: var(--wy-space-6); }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="wy-g-layout">
+<nav class="wy-g-index" aria-label="Sections">
+<ol>
+{%- for id, name in sections %}
+<li><a href="#g-{{ id }}">{{ name }}</a></li>
+{%- endfor %}
+<li class="wy-g-index__group">Mock pages</li>
+<li><a href="/_design/mock/servers">Servers list</a></li>
+<li><a href="/_design/mock/server">Server detail</a></li>
+</ol>
+</nav>
+<div class="wy-g-sections">
+
+{#- ============================================================ 1. colour tokens #}
+<section class="wy-g-section" id="g-tokens" aria-labelledby="g-tokens-h">
+<h2 class="wy-g-section__title" id="g-tokens-h">Colour tokens</h2>
+<p class="wy-g-caption">Read from <code>app/static/css/tokens.css</code> when this page renders. Each chip shows the token with its value (the product has one theme, dark). The ratios further down are WCAG 2.x contrast computed from those values (4.5:1 for text, 3:1 for control borders, focus rings and chart series). The full tables and the changes from the contract are in <code>design/TOKENS.md</code>.</p>
+<div class="wy-g-example">
+<p class="wy-g-label">Semantic tokens</p>
+<div class="wy-g-swatches">
+{%- for t in palette.semantic %}
+<div class="wy-g-swatch"><div class="wy-g-swatch__chip" data-token="{{ t.name }}"></div><span class="wy-g-swatch__name">{{ t.name }}</span><span class="wy-g-swatch__values">{{ t.value }}</span></div>
+{%- endfor %}
+</div>
+{%- for group, steps in palette.scales.items() %}
+<p class="wy-g-label">{{ group|capitalize }} scale</p>
+<div class="wy-g-swatches">
+{%- for t in steps %}
+<div class="wy-g-swatch"><div class="wy-g-swatch__chip" data-token="{{ t.name }}"></div><span class="wy-g-swatch__name">{{ t.name }}</span><span class="wy-g-swatch__values">{{ t.value }}</span></div>
+{%- endfor %}
+</div>
+{%- endfor %}
+</div>
+<p class="wy-g-caption">Contrast of text, muted text and accent on every surface, and of every other pair the contract requires. {% if palette.all_ok %}Every pair passes.{% else %}Some pairs fail.{% endif %} Hover a ratio for the two values behind it.</p>
+<div class="wy-g-example">
+{% call ui.card("Contrast", flush=True) %}
+{% call ui.table([{"label": "Foreground", "key": "fg"}, {"label": "Background", "key": "bg"}, {"label": "Minimum", "key": "min", "num": True}, {"label": "Ratio", "key": "ratio", "num": True}, {"label": "Result", "key": "result"}], stack=False, caption="Contrast ratios") %}
+{%- for r in palette.pairs %}
+<tr><td class="wy-mono">{{ r.fg }}</td><td class="wy-mono">{{ r.bg }}</td><td class="wy-table__num wy-mono">{{ r.min }}:1</td><td class="wy-table__num wy-mono" title="{{ r.fg_hex }} on {{ r.bg_hex }}">{{ "%.2f"|format(r.ratio) }}:1</td><td>{% if r.ok %}{{ ui.badge("Pass", "success") }}{% else %}{{ ui.badge("Fail", "danger") }}{% endif %}</td></tr>
+{%- endfor %}
+{% endcall %}
+{% endcall %}
+</div>
+</section>
+
+{#- ============================================================ 2. typography #}
+<section class="wy-g-section" id="g-type" aria-labelledby="g-type-h">
+<h2 class="wy-g-section__title" id="g-type-h">Typography</h2>
+<p class="wy-g-caption">Inter Variable for text and JetBrains Mono Variable for code and numbers, both self-hosted from <code>app/static/fonts/</code>. <code>body.wy-root</code> is 14 px (<code>--wy-text-md</code>) with weights 400, 500 and 600 only. Numbers use <code>tabular-nums</code> through <code>.wy-mono</code>.</p>
+<div class="wy-g-example">
+<div class="wy-g-type">
+{%- for name, px in [("xs", 12), ("sm", 13), ("md", 14), ("lg", 16), ("xl", 20), ("2xl", 24), ("3xl", 32)] %}
+<div class="wy-g-type__row"><span class="wy-g-type__meta">--wy-text-{{ name }} ({{ px }} px)</span><p class="wy-g-type__sample wy-g-type__sample--{{ name }}">The quick brown fox jumps over the lazy dog</p></div>
+{%- endfor %}
+<div class="wy-g-type__row"><span class="wy-g-type__meta">--wy-font-mono (13 px)</span><p class="wy-g-type__sample wy-g-type__sample--sm wy-g-type__sample--mono">ssh -p 2201 root@edge.warpyard.test 0123456789</p></div>
+</div>
+<p class="wy-g-label">Roles</p>
+<div class="wy-stack wy-stack--tight">
+<p class="wy-page-header__title">Page title: 2xl semibold</p>
+<p class="wy-card__title">Card title: lg semibold</p>
+<p class="wy-stat__label">Section label and secondary text: sm muted</p>
+<p>Body text: md normal with a line height of 1.5. Links look like <a href="#g-type">this</a>.</p>
+<p class="wy-text-xs wy-muted">Help text: xs muted</p>
+<p class="wy-mono">Tabular numerals: 1,234,567.89 and 0.01</p>
+</div>
+</div>
+</section>
+
+{#- ============================================================ 3. spacing and radius #}
+<section class="wy-g-section" id="g-space" aria-labelledby="g-space-h">
+<h2 class="wy-g-section__title" id="g-space-h">Spacing and radius</h2>
+<p class="wy-g-caption">Eight spacing steps, three radii plus the pill, and the layout and motion tokens. Nothing in <code>wy.css</code> uses another length except 1 px borders and 2 px focus rings.</p>
+<div class="wy-g-example">
+<div class="wy-g-space">
+{%- for n, px in [("1", 4), ("2", 8), ("3", 12), ("4", 16), ("6", 24), ("8", 32), ("12", 48), ("16", 64)] %}
+<div class="wy-g-space__row"><span class="wy-g-type__meta">--wy-space-{{ n }} ({{ px }} px)</span><span class="wy-g-space__bar wy-g-space__bar--{{ n }}"></span></div>
+{%- endfor %}
+</div>
+<p class="wy-g-label">Radius</p>
+<div class="wy-g-radius">
+{%- for n, label in [("sm", "sm 4 px"), ("md", "md 6 px"), ("lg", "lg 8 px"), ("pill", "pill")] %}
+<div class="wy-g-radius__box wy-g-radius__box--{{ n }}">{{ label }}</div>
+{%- endfor %}
+</div>
+<p class="wy-g-label">Layout and motion</p>
+{% call ui.kv() %}
+{{ ui.kv_row("--wy-content-max", "1280 px", mono=True) }}
+{{ ui.kv_row("--wy-sidebar / --wy-sidebar-rail", "240 px / 56 px", mono=True) }}
+{{ ui.kv_row("--wy-topbar", "48 px", mono=True) }}
+{{ ui.kv_row("--wy-motion-fast / --wy-motion", "120 ms / 180 ms, 0 under prefers-reduced-motion", mono=True) }}
+{{ ui.kv_row("--wy-ease", "cubic-bezier(0.2, 0, 0, 1)", mono=True) }}
+{% endcall %}
+</div>
+</section>
+
+{#- ============================================================ 4. icons #}
+<section class="wy-g-section" id="g-icons" aria-labelledby="g-icons-h">
+<h2 class="wy-g-section__title" id="g-icons-h">Icons</h2>
+<p class="wy-g-caption">{{ icons|length }} Lucide symbols in <code>app/static/icons.svg</code>, rendered with <code>ui.icon(name, size=16, label=None, cls="")</code>. Sizes 12 (<code>--sm</code>), 16, 20 (<code>--lg</code>) and 24 (<code>--xl</code>). A decorative icon is <code>aria-hidden</code>; give <code>label</code> to a meaningful one and it becomes <code>role="img"</code>.</p>
+<div class="wy-g-example">
+<div class="wy-g-icons">
+{%- for name in icons %}
+<div class="wy-g-icon">{{ ui.icon(name, 20) }}<span class="wy-g-icon__name">{{ name }}</span></div>
+{%- endfor %}
+</div>
+<p class="wy-g-label">Sizes and a labelled icon</p>
+<div class="wy-row">{{ ui.icon("server", 12) }}{{ ui.icon("server") }}{{ ui.icon("server", 20) }}{{ ui.icon("server", 24) }}{{ ui.icon("circle-check", 16, label="Verified") }}</div>
+</div>
+</section>
+
+{#- ============================================================ 5. buttons #}
+<section class="wy-g-section" id="g-buttons" aria-labelledby="g-buttons-h">
+<h2 class="wy-g-section__title" id="g-buttons-h">Buttons</h2>
+<p class="wy-g-caption"><code>ui.button(label, variant="secondary", size="md", type="button", href=None, icon=None, icon_right=None, loading=False, disabled=False, block=False, extra="")</code> and <code>ui.icon_button(icon, label, variant="ghost", size="md", type="button", href=None, extra="")</code>. Classes <code>.wy-btn</code> with <code>--primary</code>, <code>--ghost</code>, <code>--danger</code>, <code>--sm</code>, <code>--icon</code>, <code>--block</code>; <code>.wy-btn-group</code>; <code>.wy-segmented</code>.</p>
+<div class="wy-g-example">
+<p class="wy-g-label">Variants</p>
+<div class="wy-btn-group">{{ ui.button("Primary", "primary") }}{{ ui.button("Secondary") }}{{ ui.button("Ghost", "ghost") }}{{ ui.button("Danger", "danger") }}{{ ui.button("Delete", "danger-primary") }}{{ ui.button("Link button", href="#g-buttons") }}</div>
+<p class="wy-g-label">Sizes and icons</p>
+<div class="wy-btn-group">{{ ui.button("Create server", "primary", icon="plus") }}{{ ui.button("Docs", "ghost", icon="book-open", icon_right="external-link") }}{{ ui.button("Small", size="sm") }}{{ ui.button("Small primary", "primary", size="sm", icon="plus") }}{{ ui.icon_button("copy", "Copy") }}{{ ui.icon_button("x", "Close", size="sm") }}{{ ui.icon_button("settings", "Settings", variant="secondary") }}</div>
+<p class="wy-g-label">States</p>
+<div class="wy-btn-group">{{ ui.button("Saving", "primary", loading=True) }}{{ ui.button("Loading", loading=True) }}{{ ui.button("Disabled", disabled=True) }}{{ ui.button("Disabled primary", "primary", disabled=True) }}{{ ui.button("Disabled link", href="#g-buttons", disabled=True) }}</div>
+<p class="wy-g-label">Block</p>
+<div class="wy-g-narrow">{{ ui.button("Sign in", "primary", block=True) }}</div>
+<p class="wy-g-label">Segmented control (aria-pressed)</p>
+<div class="wy-segmented" role="group" aria-label="Range">{{ ui.button("Hour", "ghost", extra='aria-pressed="true"') }}{{ ui.button("Day", "ghost", extra='aria-pressed="false"') }}{{ ui.button("Week", "ghost", extra='aria-pressed="false"') }}</div>
+</div>
+</section>
+
+{#- ============================================================ 6. fields #}
+<section class="wy-g-section" id="g-fields" aria-labelledby="g-fields-h">
+<h2 class="wy-g-section__title" id="g-fields-h">Fields</h2>
+<p class="wy-g-caption"><code>ui.field(name, label, type="text", value="", id=None, help=None, error=None, required=False, optional=False, placeholder=None, autocomplete=None, mono=False, extra="")</code>, <code>ui.textarea(...)</code>, <code>ui.select(name, label, options, selected=None, ...)</code>. Ids default to <code>wy-&lt;name&gt;</code>; help and error text are linked with <code>aria-describedby</code>; an error sets <code>aria-invalid</code>. The input group at the end is plain markup (<code>.wy-input-group</code>, <code>.wy-input-addon</code>).</p>
+<div class="wy-g-example">
+<div class="wy-g-grid">
+<div class="wy-g-col wy-stack">
+{{ ui.field("label", "Server name", help="Lowercase letters, numbers and hyphens.", placeholder="web-1", required=True) }}
+{{ ui.field("hostname", "Hostname", value="web 1", error="Pick a name that is not taken.", mono=True) }}
+{{ ui.field("email", "Email", type="email", optional=True, autocomplete="email") }}
+{{ ui.field("token", "API key", value="wy_live_3f9c2a", mono=True, help="Shown once. Copy it now.", extra="readonly") }}
+{{ ui.field("frozen", "Disabled field", value="Managed by the admin", extra="disabled") }}
+</div>
+<div class="wy-g-col wy-stack">
+{{ ui.select("image", "Image", [("ubuntu-24.04", "Ubuntu 24.04 LTS"), ("debian-12", "Debian 12"), ("wordpress", "WordPress")], selected="debian-12", help="Cloud images only.") }}
+{{ ui.select("plan_err", "Plan", [("", "Choose a plan"), ("wy-1-1", "Warpyard 1GB")], error="Pick a plan.") }}
+{{ ui.textarea("notes", "Notes", rows=3, help="Shown only to you.") }}
+{{ ui.textarea("cloud_config", "Cloud config", value="#cloud-config\nhostname: web-1", rows=3, mono=True) }}
+<div class="wy-field"><label class="wy-label" for="wy-domain">Subdomain</label><div class="wy-input-group"><input class="wy-input wy-input--mono" id="wy-domain" name="domain" placeholder="blog"><span class="wy-input-addon">.example.com</span></div></div>
+</div>
+</div>
+</div>
+</section>
+
+{#- ============================================================ 7. checks and switches #}
+<section class="wy-g-section" id="g-checks" aria-labelledby="g-checks-h">
+<h2 class="wy-g-section__title" id="g-checks-h">Checks and switches</h2>
+<p class="wy-g-caption"><code>ui.checkbox(name, label, checked=False, value="1", id=None, help=None, disabled=False, extra="")</code>, <code>ui.radio(name, label, value, checked=False, ...)</code>, <code>ui.switch(name, label, checked=False, ...)</code>. Native inputs, visually replaced with the clip pattern; the box or track carries the focus ring; states survive forced-colours mode.</p>
+<div class="wy-g-example">
+<div class="wy-g-grid">
+<div class="wy-g-col wy-stack wy-stack--tight">
+<p class="wy-g-label">Checkbox</p>
+{{ ui.checkbox("backups", "Nightly backups", help="Kept for seven days.") }}
+{{ ui.checkbox("agree", "I have read the handbook", checked=True) }}
+{{ ui.checkbox("locked", "Managed by the admin", checked=True, disabled=True) }}
+{{ ui.checkbox("frozen_check", "Not available on this plan", disabled=True) }}
+</div>
+<div class="wy-g-col wy-stack wy-stack--tight">
+<p class="wy-g-label">Radio</p>
+{{ ui.radio("virt", "Virtual machine", "qemu", checked=True, help="Full kernel, any distribution.") }}
+{{ ui.radio("virt", "Container", "lxc", help="Shares the host kernel, starts in seconds.") }}
+</div>
+<div class="wy-g-col wy-stack wy-stack--tight">
+<p class="wy-g-label">Switch</p>
+{{ ui.switch("sleep", "Sleep when idle", help="Wakes on the first visit.") }}
+{{ ui.switch("tls", "TLS at the edge", checked=True) }}
+{{ ui.switch("frozen_switch", "Read-only mode", disabled=True) }}
+{{ ui.switch("frozen_on", "Locked on", checked=True, disabled=True) }}
+</div>
+</div>
+</div>
+</section>
+
+{#- ============================================================ 8. option cards #}
+<section class="wy-g-section" id="g-options" aria-labelledby="g-options-h">
+<h2 class="wy-g-section__title" id="g-options-h">Option cards</h2>
+<p class="wy-g-caption"><code>ui.option(name, value, title, meta=None, checked=False, disabled=False, tag=None, extra="")</code> inside <code>.wy-option-grid</code>. Real radios: arrow keys move the selection; the checked card gets the accent border and tinted fill plus a filled indicator.</p>
+<div class="wy-g-example">
+<div class="wy-option-grid">
+{{ ui.option("plan", "wy-1-1", "Warpyard 1GB", meta="1 vCPU, 1 GB, 20 GB", checked=True) }}
+{{ ui.option("plan", "wy-2-2", "Warpyard 2GB", meta="2 vCPU, 2 GB, 40 GB") }}
+{{ ui.option("plan", "wy-2-4", "Warpyard 4GB", meta="2 vCPU, 4 GB, 80 GB") }}
+{{ ui.option("plan", "wy-4-8", "Warpyard 8GB", meta="4 vCPU, 8 GB, 160 GB", disabled=True, tag="At capacity") }}
+</div>
+</div>
+</section>
+
+{#- ============================================================ 9. menu #}
+<section class="wy-g-section" id="g-menu" aria-labelledby="g-menu-h">
+<h2 class="wy-g-section__title" id="g-menu-h">Menu</h2>
+<p class="wy-g-caption"><code>{% raw %}{% call ui.menu(label="More actions", icon="ellipsis", align="right") %}{% endraw %}</code> with <code>ui.menu_item(label, href=None, icon=None, danger=False)</code>, <code>ui.menu_form_item(label, action, icon=None, danger=False, confirm_dialog=None)</code> and <code>ui.menu_sep()</code>. Enter or Space opens, arrows move, Escape closes and returns focus, a click outside closes. The Delete item here opens the confirm dialog from the dialog section.</p>
+<div class="wy-g-example">
+<div class="wy-row">
+{% call ui.menu() %}
+{{ ui.menu_item("Open console", href="#g-menu", icon="square-terminal") }}
+{{ ui.menu_item("Resize", icon="sliders-horizontal") }}
+{{ ui.menu_form_item("Reboot", "#g-menu", icon="rotate-cw") }}
+{{ ui.menu_sep() }}
+{{ ui.menu_form_item("Delete", "#g-menu", icon="trash-2", danger=True, confirm_dialog="wy-confirm-demo") }}
+{% endcall %}
+{% call ui.menu(label="Account menu", icon="user", align="left") %}
+{{ ui.menu_item("Account", href="#g-menu", icon="user") }}
+{{ ui.menu_item("Docs", href="#g-menu", icon="book-open") }}
+{{ ui.menu_sep() }}
+{{ ui.menu_item("Sign out", href="#g-menu", icon="log-out") }}
+{% endcall %}
+<span class="wy-muted wy-text-sm">Right-aligned (default) and left-aligned</span>
+</div>
+</div>
+</section>
+
+{#- ============================================================ 10. page header #}
+<section class="wy-g-section" id="g-page-header" aria-labelledby="g-page-header-h">
+<h2 class="wy-g-section__title" id="g-page-header-h">Page header</h2>
+<p class="wy-g-caption"><code>{% raw %}{% call ui.page_header(title, description=None, count=None) %} actions {% endcall %}{% endraw %}</code>. The count is a neutral badge; actions wrap under the title below 640 px.</p>
+<div class="wy-g-example">
+{% call ui.page_header("Servers", description="Every server in this account.", count=servers|length) %}{{ ui.button("Create server", "primary", icon="plus", href="#g-page-header") }}{% endcall %}
+{{ ui.page_header("Account") }}
+</div>
+</section>
+
+{#- ============================================================ 11. card #}
+<section class="wy-g-section" id="g-card" aria-labelledby="g-card-h">
+<h2 class="wy-g-section__title" id="g-card-h">Card</h2>
+<p class="wy-g-caption"><code>{% raw %}{% call ui.card(title=None, actions_html="", flush=False, id=None, extra="", footer_html="") %} body {% endcall %}{% endraw %}</code> in a <code>.wy-card-grid</code>. Surface fill, hairline border, 8 px radius, no shadow. <code>flush</code> removes the body padding for tables.</p>
+<div class="wy-g-example">
+<div class="wy-card-grid">
+{% call ui.card("Plain card") %}<p>Body padding is 16 px, and 24 px from 640 px up.</p>{% endcall %}
+{% set card_actions %}{{ ui.button("Edit", "ghost", size="sm", icon="pencil") }}{% endset %}
+{% set card_footer %}{{ ui.button("Cancel", "ghost") }}{{ ui.button("Save", "primary") }}{% endset %}
+{% call ui.card("Actions and footer", actions_html=card_actions, footer_html=card_footer) %}<p>Header actions sit right; footer actions are right-aligned with the primary last.</p>{% endcall %}
+{% call ui.card("Flush, with a table", flush=True) %}{% call ui.table([{"label": "Name", "key": "name"}, {"label": "Status", "key": "status"}]) %}<tr><td data-label="Name"><a href="#g-card">web-1</a></td><td data-label="Status">{{ ui.status_badge("running") }}</td></tr><tr><td data-label="Name"><a href="#g-card">api-staging</a></td><td data-label="Status">{{ ui.status_badge("stopped") }}</td></tr>{% endcall %}{% endcall %}
+{% call ui.card() %}<p>A card without a header.</p>{% endcall %}
+</div>
+</div>
+</section>
+
+{#- ============================================================ 12. tabs #}
+<section class="wy-g-section" id="g-tabs" aria-labelledby="g-tabs-h">
+<h2 class="wy-g-section__title" id="g-tabs-h">Tabs</h2>
+<p class="wy-g-caption"><code>ui.tabs(id, tabs, active, hash=True, label="Sections")</code> then <code>{% raw %}{% call ui.tabpanel(id, tabs_id, active) %}{% endraw %}</code> per pane. Click or use the arrow keys; with <code>hash=True</code> the URL hash follows the <code>data-tab</code> key and <code>wy:tabshow</code> fires for lazy charts. The list scrolls sideways with a fade cue when it overflows.</p>
+<div class="wy-g-example">
+{{ ui.tabs("demo", [{"id": "overview", "label": "Overview"}, {"id": "domains", "label": "Domains", "count": 3}, {"id": "snapshots", "label": "Snapshots", "count": 0}, {"id": "activity", "label": "Activity"}], "overview", label="Demo sections") }}
+{% call ui.tabpanel("overview", "demo", "overview") %}<p>The selected tab has a 2 px accent underline and <code>aria-selected="true"</code>; the others are muted and take focus only through the arrow keys.</p>{% endcall %}
+{% call ui.tabpanel("domains", "demo", "overview") %}<p>Domains pane.</p>{% endcall %}
+{% call ui.tabpanel("snapshots", "demo", "overview") %}<p>Snapshots pane.</p>{% endcall %}
+{% call ui.tabpanel("activity", "demo", "overview") %}<p>Activity pane.</p>{% endcall %}
+</div>
+</section>
+
+{#- ============================================================ 13. breadcrumbs #}
+<section class="wy-g-section" id="g-breadcrumbs" aria-labelledby="g-breadcrumbs-h">
+<h2 class="wy-g-section__title" id="g-breadcrumbs-h">Breadcrumbs</h2>
+<p class="wy-g-caption"><code>ui.breadcrumbs(items)</code> with <code>(label, href)</code> pairs; the item with <code>href=None</code> is current (<code>aria-current="page"</code>). The separator is a chevron icon from the sprite.</p>
+<div class="wy-g-example">{{ ui.breadcrumbs([("Servers", "#g-breadcrumbs"), ("web-1", "#g-breadcrumbs"), ("Domains", None)]) }}</div>
+</section>
+
+{#- ============================================================ 14. dialog, sheet, confirm #}
+<section class="wy-g-section" id="g-dialog" aria-labelledby="g-dialog-h">
+<h2 class="wy-g-section__title" id="g-dialog-h">Dialog, sheet and confirm</h2>
+<p class="wy-g-caption"><code>{% raw %}{% call ui.dialog(id, title, size="md", sheet=False) %}{% endraw %}</code> with <code>ui.dialog_body()</code> and <code>ui.dialog_footer()</code>; <code>ui.confirm_dialog(id, title, body, action, confirm_label="Delete", danger=True, type_name=None)</code>. Native <code>&lt;dialog&gt;</code>: <code>data-wy-open="id"</code> opens it modally, <code>data-wy-close</code> and Escape close it, focus returns to the opener, the page stops scrolling underneath. The confirm button enables only when the typed name matches exactly.</p>
+<div class="wy-g-example">
+<div class="wy-btn-group">
+{{ ui.button("Open dialog", extra='data-wy-open="wy-dialog-demo"') }}
+{{ ui.button("Open large dialog", extra='data-wy-open="wy-dialog-lg"') }}
+{{ ui.button("Open sheet", extra='data-wy-open="wy-sheet-demo"') }}
+{{ ui.button("Delete web-1", "danger", icon="trash-2", extra='data-wy-open="wy-confirm-demo"') }}
+</div>
+</div>
+{% call ui.dialog("wy-dialog-demo", "Resize server") %}
+{% call ui.dialog_body() %}<p>Pick a plan. The server restarts to apply it.</p>{{ ui.select("resize_plan", "Plan", [("wy-2-2", "Warpyard 2GB"), ("wy-2-4", "Warpyard 4GB"), ("wy-4-8", "Warpyard 8GB")], selected="wy-2-4") }}{% endcall %}
+{% call ui.dialog_footer() %}{{ ui.button("Cancel", extra="data-wy-close") }}{{ ui.button("Resize", "primary") }}{% endcall %}
+{% endcall %}
+{% call ui.dialog("wy-dialog-lg", "Cloud config", size="lg") %}
+{% call ui.dialog_body() %}{{ ui.textarea("dialog_cloud_config", "cloud-init user data", value="#cloud-config\npackages:\n  - nginx\nruncmd:\n  - systemctl enable --now nginx", rows=6, mono=True, help="Applied on first boot only.") }}{% endcall %}
+{% call ui.dialog_footer() %}{{ ui.button("Cancel", extra="data-wy-close") }}{{ ui.button("Save", "primary") }}{% endcall %}
+{% endcall %}
+{% call ui.dialog("wy-sheet-demo", "Snapshot details", sheet=True) %}
+{% call ui.dialog_body() %}{% call ui.kv() %}{{ ui.kv_row("Name", "before-upgrade", mono=True) }}{{ ui.kv_row("Created", "2 days ago") }}{{ ui.kv_row("Size", "8.2 GB", mono=True) }}{{ ui.kv_row("Taken by", "owner@warpyard.test") }}{% endcall %}{% endcall %}
+{% call ui.dialog_footer() %}{{ ui.button("Close", extra="data-wy-close") }}{{ ui.button("Restore", "primary") }}{% endcall %}
+{% endcall %}
+{{ ui.confirm_dialog("wy-confirm-demo", "Delete web-1", "This permanently deletes the server and its disk. Backups and snapshots go with it.", "#g-dialog", confirm_label="Delete server", type_name="web-1") }}
+</section>
+
+{#- ============================================================ 15. table #}
+<section class="wy-g-section" id="g-table" aria-labelledby="g-table-h">
+<h2 class="wy-g-section__title" id="g-table-h">Table</h2>
+<p class="wy-g-caption"><code>{% raw %}{% call ui.table(columns, dense=True, stack=True, id=None, caption=None) %} rows {% endcall %}{% endraw %}</code>; columns carry <code>label, key, sort, num, actions</code>. Sortable headers show an arrow, mono and numeric cells right-align through <code>.wy-table__num</code>, the second row is <code>.is-selected</code>. Below 640 px every table with <code>stack=True</code> turns its rows into blocks labelled from each cell's <code>data-label</code>. <code>ui.table_empty(cols, text, action_label, action_href)</code> and <code>ui.table_loading(cols, rows)</code> fill an empty or loading table.</p>
+<div class="wy-g-example">
+{% call ui.card("Servers", flush=True) %}
+{% call ui.table([{"label": "Name", "key": "name", "sort": "ascending"}, {"label": "Status", "key": "status", "sort": "none"}, {"label": "vCPU", "key": "vcpus", "num": True, "sort": "none"}, {"label": "Hostname", "key": "hostname"}, {"label": "Created", "key": "created", "sort": "none"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Four servers, sorted by name") %}
+{%- for s in servers[:4] %}
+<tr{% if loop.index == 2 %} class="is-selected"{% endif %}>
+<td data-label="Name"><a href="/_design/mock/server">{{ s.label }}</a></td>
+<td data-label="Status">{{ ui.status_badge(s.status) }}</td>
+<td data-label="vCPU" class="wy-table__num wy-mono">{{ {"wy-1-1": 1, "wy-2-2": 2, "wy-2-4": 2, "wy-4-8": 4}[s.plan_slug] }}</td>
+<td data-label="Hostname" class="wy-mono">{% if s.hostname %}{{ s.hostname }}{% else %}<span class="wy-muted">Pending</span>{% endif %}</td>
+<td data-label="Created"><time datetime="{{ s.created_at }}" title="{{ when(s.created_at) }}">{{ ago(s.created_at) }}</time></td>
+<td class="wy-table__actions">{% call ui.menu(label="Actions for " ~ s.label) %}{{ ui.menu_item("Open console", href="#g-table", icon="square-terminal") }}{{ ui.menu_item("Resize", icon="sliders-horizontal") }}{{ ui.menu_sep() }}{{ ui.menu_item("Delete", icon="trash-2", danger=True) }}{% endcall %}</td>
+</tr>
+{%- endfor %}
+{% endcall %}
+{% endcall %}
+<p class="wy-g-label">Empty</p>
+{% call ui.card(flush=True) %}{% call ui.table([{"label": "Name", "key": "name"}, {"label": "Created", "key": "created"}, {"label": "Actions", "key": "actions", "actions": True}]) %}{{ ui.table_empty(3, "No snapshots yet.", "Take snapshot", "#g-table", icon="camera") }}{% endcall %}{% endcall %}
+<p class="wy-g-label">Loading</p>
+{% call ui.card(flush=True) %}{% call ui.table([{"label": "Name", "key": "name"}, {"label": "Created", "key": "created"}, {"label": "Actions", "key": "actions", "actions": True}]) %}{{ ui.table_loading(3, rows=3) }}{% endcall %}{% endcall %}
+</div>
+</section>
+
+{#- ============================================================ 16. badges #}
+<section class="wy-g-section" id="g-badges" aria-labelledby="g-badges-h">
+<h2 class="wy-g-section__title" id="g-badges-h">Badges</h2>
+<p class="wy-g-caption"><code>ui.badge(label, tone="neutral", dot=True, pulse=False, icon=None)</code> and <code>ui.status_badge(status, label=None)</code>, which maps every server state to a tone and its label. A dot and a label, never colour alone; working states pulse the dot (still under reduced motion).</p>
+<div class="wy-g-example">
+<p class="wy-g-label">Tones</p>
+<div class="wy-row">{{ ui.badge("Neutral") }}{{ ui.badge("Success", "success") }}{{ ui.badge("Warning", "warning") }}{{ ui.badge("Danger", "danger") }}{{ ui.badge("Info", "info") }}{{ ui.badge("Working", "info", pulse=True) }}{{ ui.badge("Sleeping", icon="moon") }}{{ ui.badge("Issued", "success", dot=False, icon="lock") }}</div>
+<p class="wy-g-label">Every status in the tone map</p>
+<div class="wy-g-grid">
+{%- for s in ["running", "stopped", "provisioning", "booting", "starting", "stopping", "rebooting", "rebuilding", "resizing", "restoring", "waking", "pending", "suspended", "deleting", "destroying", "error", "sleeping", "unknown"] %}
+<span class="wy-g-status">{{ ui.status_badge(s) }}<span class="wy-g-code wy-muted">{{ s }}</span></span>
+{%- endfor %}
+</div>
+<p class="wy-g-label">Label override</p>
+<div class="wy-row">{{ ui.status_badge("running", label="Online") }}{{ ui.status_badge("stopped", label="Off") }}</div>
+</div>
+</section>
+
+{#- ============================================================ 17. key-value #}
+<section class="wy-g-section" id="g-kv" aria-labelledby="g-kv-h">
+<h2 class="wy-g-section__title" id="g-kv-h">Key-value</h2>
+<p class="wy-g-caption"><code>{% raw %}{% call ui.kv() %}{{ ui.kv_row(label, value, mono=False, note=None) }}{% endcall %}{% endraw %}</code>; <code>kv_row</code> also takes a call block for HTML values. Two columns from 640 px up, stacked below.</p>
+<div class="wy-g-example">
+{% call ui.card("Details") %}
+{% call ui.kv() %}
+{{ ui.kv_row("Hostname", server.hostname, mono=True) }}
+{{ ui.kv_row("Private IP", server.ipv4, mono=True) }}
+{{ ui.kv_row("Plan", server.plan, note="2 vCPU, 2 GB memory, 40 GB disk. Resize from the menu.") }}
+{% call ui.kv_row("SSH") %}{{ ui.command("ssh -p " ~ server.ssh_port ~ " root@" ~ settings.EDGE_HOST) }}{% endcall %}
+{% call ui.kv_row("Status") %}{{ ui.status_badge(server.status) }}{% endcall %}
+{{ ui.kv_row("Created", ago(server.created_at)) }}
+{% endcall %}
+{% endcall %}
+</div>
+</section>
+
+{#- ============================================================ 18. stats #}
+<section class="wy-g-section" id="g-stats" aria-labelledby="g-stats-h">
+<h2 class="wy-g-section__title" id="g-stats-h">Stats</h2>
+<p class="wy-g-caption"><code>ui.stat(label, value, delta=None, delta_tone="neutral", mono=True)</code> inside <code>{% raw %}{% call ui.stat_row() %}{% endraw %}</code>. Up and down deltas carry an arrow icon as well as a colour.</p>
+<div class="wy-g-example">
+{% call ui.stat_row() %}{{ ui.stat("Running", "4", delta="+1 today", delta_tone="up") }}{{ ui.stat("Stopped", "2", delta="-1 today", delta_tone="down") }}{{ ui.stat("Transfer", "212 GB", delta="of 1,000 GB") }}{{ ui.stat("Uptime", "20 days") }}{% endcall %}
+</div>
+</section>
+
+{#- ============================================================ 19. quota bars #}
+<section class="wy-g-section" id="g-quota" aria-labelledby="g-quota-h">
+<h2 class="wy-g-section__title" id="g-quota-h">Quota bars</h2>
+<p class="wy-g-caption"><code>ui.quota(label, used, limit, unit="")</code>: accent fill, warning colour from 80 percent, danger from 100 percent (the fill is capped, the number is not). The fill width is the one inline style in the system.</p>
+<div class="wy-g-example">
+<div class="wy-g-narrow wy-stack">{{ ui.quota("Servers", 4, 15) }}{{ ui.quota("vCPU", 17, 20) }}{{ ui.quota("Disk", 220, 200, unit="GB") }}</div>
+</div>
+</section>
+
+{#- ============================================================ 20. code, command, kbd #}
+<section class="wy-g-section" id="g-code" aria-labelledby="g-code-h">
+<h2 class="wy-g-section__title" id="g-code-h">Code, command and kbd</h2>
+<p class="wy-g-caption"><code>ui.code(text, lang=None, copy=True, id=None)</code>, <code>ui.command(text)</code> and <code>ui.kbd(text)</code>. The copy button copies exactly the code text and announces "Copied".</p>
+<div class="wy-g-example">
+<div class="wy-stack">
+{{ ui.code("curl -fsSL " ~ settings.PUBLIC_URL ~ "/setup.sh | bash -s docker", lang="bash", id="wy-code-demo") }}
+{{ ui.code("#cloud-config\npackages:\n  - nginx\nruncmd:\n  - systemctl enable --now nginx", lang="yaml", copy=False) }}
+<p>Push with {{ ui.command("git push warpyard main") }} and press {{ ui.kbd("Esc") }} to close a dialog or {{ ui.kbd("Tab") }} to move on.</p>
+</div>
+</div>
+</section>
+
+{#- ============================================================ 21. toasts #}
+<section class="wy-g-section" id="g-toasts" aria-labelledby="g-toasts-h">
+<h2 class="wy-g-section__title" id="g-toasts-h">Toasts</h2>
+<p class="wy-g-caption"><code>wy.toast(message, tone)</code> appends to the <code>#wy-toasts</code> region (bottom right, top on phones); success, info and warning dismiss after 6 s, danger stays, hover and focus pause the timer. A server flash <code>ui.flash(message, tone)</code> renders a hidden <code>[data-wy-toast]</code> that wy.js moves into the region on load.</p>
+<div class="wy-g-example">
+<div class="wy-btn-group">
+{%- for tone, msg in [("success", "Server created."), ("info", "Snapshot scheduled for 03:00 UTC."), ("warning", "Transfer is at 85 percent of the plan."), ("danger", "Rebuild failed: image not found.")] %}
+{{ ui.button(tone|capitalize, extra='data-g-toast="' ~ tone ~ '" data-g-message="' ~ msg ~ '"') }}
+{%- endfor %}
+</div>
+<p class="wy-g-label">Rendered markup, shown in place</p>
+<div class="wy-g-toasts">
+{%- for tone, icon, msg in [("success", "circle-check", "Server created."), ("info", "info", "Snapshot scheduled for 03:00 UTC."), ("warning", "triangle-alert", "Transfer is at 85 percent of the plan."), ("danger", "circle-alert", "Rebuild failed: image not found.")] %}
+<div class="wy-toast wy-toast--{{ tone }}">{{ ui.icon(icon) }}<span class="wy-toast__text">{{ msg }}</span><button class="wy-toast__close" type="button" data-wy-close aria-label="Dismiss">{{ ui.icon("x") }}</button></div>
+{%- endfor %}
+</div>
+</div>
+</section>
+
+{#- ============================================================ 22. tooltip #}
+<section class="wy-g-section" id="g-tooltip" aria-labelledby="g-tooltip-h">
+<h2 class="wy-g-section__title" id="g-tooltip-h">Tooltip</h2>
+<p class="wy-g-caption"><code>ui.tip(text)</code> returns the <code>data-wy-tip</code> attribute; CSS shows it on hover and keyboard focus. The trigger keeps its own label, the tooltip is supplementary. <code>.wy-tip--below</code> flips it under the trigger.</p>
+<div class="wy-g-example">
+<div class="wy-btn-group">
+{{ ui.icon_button("copy", "Copy hostname", extra=ui.tip("Copy to clipboard")) }}
+{{ ui.button("Reboot", icon="rotate-cw", extra=ui.tip("Restarts the guest; takes about a minute")) }}
+<button class="wy-btn wy-tip--below" type="button" data-wy-tip="Shown below the trigger">Below</button>
+</div>
+</div>
+</section>
+
+{#- ============================================================ 23. empty state #}
+<section class="wy-g-section" id="g-empty" aria-labelledby="g-empty-h">
+<h2 class="wy-g-section__title" id="g-empty-h">Empty state</h2>
+<p class="wy-g-caption"><code>ui.empty(text, icon="server", action_label=None, action_href=None)</code>: centred, one sentence, at most one action.</p>
+<div class="wy-g-example">
+{% call ui.card() %}{{ ui.empty("No servers yet.", action_label="Create server", action_href="#g-empty") }}{% endcall %}
+{{ ui.empty("No activity in the last 30 days.", icon="activity") }}
+</div>
+</section>
+
+{#- ============================================================ 24. skeleton #}
+<section class="wy-g-section" id="g-skeleton" aria-labelledby="g-skeleton-h">
+<h2 class="wy-g-section__title" id="g-skeleton-h">Skeleton</h2>
+<p class="wy-g-caption"><code>ui.skeleton(kind="text", lines=3, width=None)</code> with <code>width</code> 40 or 80, or <code>kind="block"</code> to fill. The container sets <code>aria-busy="true"</code> while they show; the pulse stops under reduced motion.</p>
+<div class="wy-g-example">
+<div class="wy-g-grid">
+<div class="wy-g-col" aria-busy="true">{{ ui.skeleton("text", 3) }}</div>
+<div class="wy-g-col" aria-busy="true">{{ ui.skeleton("text", 1, width=40) }}{{ ui.skeleton("text", 1, width=80) }}{{ ui.skeleton("text", 1) }}</div>
+<div class="wy-g-col" aria-busy="true">{{ ui.skeleton("block") }}</div>
+</div>
+</div>
+</section>
+
+{#- ============================================================ 25. shell preview #}
+<section class="wy-g-section" id="g-shell" aria-labelledby="g-shell-h">
+<h2 class="wy-g-section__title" id="g-shell-h">Shell preview</h2>
+<p class="wy-g-caption">The console shell, <code>{% raw %}{% call shell.shell(active, breadcrumbs, groups, email) %}{% endraw %}</code> from <code>components/shell.html</code>, at reduced height with the nine mock servers as a nav group. From 1024 px up the sidebar is fixed and its footer button collapses it to a 56 px rail (remembered); below that the topbar menu button opens the same nav as a sheet. The account menu holds the signed-in email, the theme toggle and sign out. base.html wraps every signed-in product page in this.</p>
+<div class="wy-g-shell">
+{% call shell.shell(active="web-1", breadcrumbs=[("Servers", "/_design/mock/servers"), ("web-1", None)], groups=preview_nav) %}
+{% call ui.page_header("web-1", description="Content area, 1280 px at most, 32 px padding from 1024 px up.") %}{{ ui.button("Power off", icon="power-off") }}{{ ui.button("Open console", "primary", icon="square-terminal", href="#g-shell") }}{% endcall %}
+{% call ui.stat_row() %}{{ ui.stat("Transfer", "212 GB") }}{{ ui.stat("Uptime", "20 days") }}{{ ui.stat("Snapshots", "2") }}{{ ui.stat("Backups", "7") }}{% endcall %}
+{% endcall %}
+</div>
+</section>
+
+{#- ============================================================ 26. do not #}
+<section class="wy-g-section" id="g-donts" aria-labelledby="g-donts-h">
+<h2 class="wy-g-section__title" id="g-donts-h">Do not</h2>
+<p class="wy-g-caption">What the system deliberately lacks. The design lint in <code>tests/test_design_system.py</code> enforces the ones it can.</p>
+<ul class="wy-g-donts">
+<li><b>No gradients</b>Flat fills from the token palette only.</li>
+<li><b>No blur or backdrop filters</b>Overlays are one translucent colour.</li>
+<li><b>No scale transforms</b>Hover and press change colour, never size.</li>
+<li><b>No card shadows</b>Cards have a hairline border; only menus, dialogs and toasts cast a shadow.</li>
+<li><b>No bounce or overshoot</b>One ease-out curve at 120 ms and 180 ms, zero under reduced motion.</li>
+<li><b>No scroll-triggered animation</b>Nothing moves because the page scrolled.</li>
+<li><b>No emoji or pictographs</b>Lucide icons from the sprite, next to a text label or with an aria-label.</li>
+<li><b>No uppercase labels</b>Sentence case everywhere, including buttons and table headers.</li>
+<li><b>No exclamation marks</b>Plain statements in messages and toasts.</li>
+<li><b>No colour-only state</b>Badges carry a dot and a label, sort direction an icon, the selected tab an underline.</li>
+<li><b>No placeholder-only labels</b>Every input has a visible label; a placeholder shows a format at most.</li>
+<li><b>No native confirm()</b>Destructive actions open a dialog; the irreversible ones ask for the name.</li>
+<li><b>No colour literals outside tokens.css</b>Templates, wy.css and wy.js use var(--wy-...) only.</li>
+<li><b>No arbitrary sizes</b>Spacing, type and radius come from the scales; the only raw lengths are 1 px borders and 2 px focus rings.</li>
+<li><b>No important flag, no extra weights</b>Specificity stays flat; weights are 400, 500 and 600.</li>
+</ul>
+</section>
+
+</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ csp_nonce(request) }}">
+(function () {
+  // gallery only: the toast buttons call the public wy.toast API
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-g-toast]') : null;
+    if (b && window.wy) window.wy.toast(b.getAttribute('data-g-message'), b.getAttribute('data-g-toast'));
+  });
+})();
+</script>
+{% endblock %}

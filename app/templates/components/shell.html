@@ -1,0 +1,87 @@
+{#
+  Console shell (design/DESIGN-SYSTEM.md section 4, "Shell"): sidebar, topbar, content area and the
+  mobile navigation sheet. base.html wraps every signed-in page in it; the design mock pages call it
+  directly. Import: {% import "components/shell.html" as shell with context %}
+
+  {% call shell.shell(active="servers", breadcrumbs=[("Servers", "/"), ("web-1", None)],
+                      groups=shell.nav_main + [shell.nav_admin], email="me@example.com") %}
+    page content
+  {% endcall %}
+
+  `breadcrumbs` is a list of (label, href) pairs, or breadcrumb HTML that is already rendered
+  (base.html captures its `{% block breadcrumbs %}` and passes the string). `groups` is a list of
+  nav groups ({"label": …, "items": [{"id", "label", "href", "icon"}]}); `nav_main` and `nav_admin`
+  below are the console's own. The nav renders twice (sidebar and the sheet dialog), so nav ids
+  carry a prefix and never collide. The inline script right after the sidebar applies a remembered
+  rail state before first paint so the sidebar does not animate shut on every page load; wy.js
+  owns the toggle from then on.
+  Sprite symbols referenced here: activity, book-open, cpu, file-text, globe, log-out, mail, menu, moon, panel-left,
+  server, user, users, x.
+#}
+{% import "components/ui.html" as ui %}
+
+{#- The console nav (design/AUDIT.md 8.3): real pages only, the Admin group for admins only. Item
+    ids match the `nav` variable the page templates set: "people" keeps the route's id while the
+    label says Members (AUDIT.md section 4). -#}
+{% set nav_main = [{"label": none, "items": [
+  {"id": "servers", "label": "Servers", "href": "/", "icon": "server"},
+  {"id": "sites", "label": "Sites & tunnels", "href": "/sites", "icon": "globe"},
+  {"id": "account", "label": "Account", "href": "/account", "icon": "user"},
+  {"id": "docs", "label": "Docs", "href": "/docs", "icon": "book-open"},
+  {"id": "handbook", "label": "Handbook", "href": "/docs/platform", "icon": "file-text"},
+  {"id": "status", "label": "Status", "href": status_url|default("https://status.example.com"), "icon": "activity"}]}] %}
+{% set nav_admin = {"label": "Admin", "items": [
+  {"id": "host", "label": "Host", "href": "/host", "icon": "cpu"},
+  {"id": "people", "label": "Members", "href": "/people", "icon": "users"},
+  {"id": "invites", "label": "Invites", "href": "/invites", "icon": "mail"}]} %}
+{#- Default breadcrumb trail per nav id, for pages that set neither `breadcrumbs` nor the block;
+    anything else falls back to Servers. -#}
+{% set nav_crumbs = {
+  "servers": [("Servers", none)], "sites": [("Sites & tunnels", none)], "account": [("Account", none)], "docs": [("Docs", none)],
+  "handbook": [("Handbook", none)], "host": [("Host", none)], "people": [("Members", none)],
+  "invites": [("Invites", none)]} %}
+
+{% macro _nav(groups, active, prefix) -%}
+<nav class="wy-nav" aria-label="Main">
+{%- for g in groups %}
+{%- if g.label %}<div class="wy-nav__group" id="{{ prefix }}-group-{{ loop.index }}">{{ g.label }}</div>{% endif %}
+<ul class="wy-nav__list"{% if g.label %} aria-labelledby="{{ prefix }}-group-{{ loop.index }}"{% endif %}>
+{%- for it in g["items"] %}
+<li><a class="wy-nav__item" href="{{ it.href }}"{% if it.id == active %} aria-current="page"{% endif %} data-wy-tip="{{ it.label }}">{{ ui.icon(it.icon) }}<span class="wy-nav__label">{{ it.label }}</span></a></li>
+{%- endfor %}
+</ul>
+{%- endfor %}
+</nav>
+{%- endmacro %}
+
+{% macro shell(active, breadcrumbs, groups, docs_href="/docs", signout_href="/logout", brand_href="/", email=none) -%}
+<a class="wy-skip" href="#main">Skip to content</a>
+<div class="wy-shell">
+<aside class="wy-sidebar" id="wy-sidebar" aria-label="Sidebar">
+<div class="wy-sidebar__header"><a class="wy-sidebar__brand" href="{{ brand_href }}">{{ ui.logo() }}</a></div>
+{{ _nav(groups, active, "wy-nav") }}
+<div class="wy-sidebar__footer"><button class="wy-btn wy-btn--ghost wy-btn--icon wy-sidebar__toggle" type="button" data-wy-sidebar-toggle aria-controls="wy-sidebar" aria-expanded="true" aria-label="Collapse sidebar">{{ ui.icon("panel-left") }}</button></div>
+</aside>
+<script nonce="{{ csp_nonce(request) }}">try{if(localStorage.getItem('wy-sidebar')==='rail'){var s=document.getElementById('wy-sidebar');s.classList.add('wy-sidebar--rail');s.querySelector('[data-wy-sidebar-toggle]').setAttribute('aria-expanded','false')}}catch(e){}</script>
+<div class="wy-shell__main">
+<header class="wy-topbar">
+<button class="wy-btn wy-btn--ghost wy-btn--icon wy-topbar__menu" type="button" data-wy-sidebar-toggle data-wy-sidebar-sheet="wy-sidebar-sheet" aria-controls="wy-sidebar-sheet" aria-label="Open navigation">{{ ui.icon("menu") }}</button>
+{% if breadcrumbs is string %}{{ breadcrumbs }}{% else %}{{ ui.breadcrumbs(breadcrumbs) }}{% endif %}
+<div class="wy-spacer"></div>
+<a class="wy-btn wy-btn--ghost wy-topbar__docs" href="{{ docs_href }}" aria-label="Docs">{{ ui.icon("book-open") }}<span class="wy-topbar__docs-label">Docs</span></a>
+{% call ui.menu(label="Account menu", icon="user") %}
+{% if email %}<div class="wy-menu__heading" role="presentation">{{ email }}</div>{% endif %}
+{{ ui.menu_sep() }}
+{{ ui.menu_item("Sign out", href=signout_href, icon="log-out") }}
+{% endcall %}
+</header>
+<main class="wy-content" id="main">
+{{ caller() }}
+</main>
+</div>
+</div>
+<dialog class="wy-dialog wy-dialog--sheet wy-dialog--sheet-left" id="wy-sidebar-sheet" aria-labelledby="wy-sidebar-sheet-title">
+<div class="wy-dialog__header"><h2 class="wy-dialog__title" id="wy-sidebar-sheet-title">Navigation</h2>{{ ui.icon_button("x", "Close", extra="data-wy-close") }}</div>
+<div class="wy-dialog__body">{{ _nav(groups, active, "wy-nav-sheet") }}</div>
+</dialog>
+{%- endmacro %}

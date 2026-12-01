@@ -6,17 +6,29 @@ We approve only hostnames that have a live route on this edge (a snippet in
 /etc/caddy/routes.d), which the control plane manages. This stops anyone from
 pointing DNS at the edge and exhausting ACME rate limits.
 
+Branch previews (<slug>--<host>) don't get one snippet per hostname — they're
+pattern-routed. For those we find the `# wy-preview <host> <upstream>` marker the
+agent renders and then ASK THE VM (HEAD with the preview Host header): only a
+preview that actually exists — 10 max per server, created by a real git push —
+can be issued a cert. A made-up slug 404s on the VM and is denied here.
+
 Bound to localhost only. Config via env:
   WARPYARD_BASE_DOMAIN   your base domain (apex + www/app/mcp are always approved)
 """
 import glob
 import os
+import re
+import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 ROUTES_DIR = "/etc/caddy/routes.d"
 BASE = os.environ.get("WARPYARD_BASE_DOMAIN", "example.com").lower().strip(".")
-STATIC_OK = {BASE, f"www.{BASE}", f"app.{BASE}", f"mcp.{BASE}"}
+STATIC_OK = {BASE, f"www.{BASE}", f"app.{BASE}", f"mcp.{BASE}", f"status.{BASE}", f"btc.{BASE}", f"mempool.{BASE}"}
+# a DNS-label chunk with single hyphens only — slugs and labels never contain '--',
+# so a legit preview hostname has exactly one '--' and this parse is unambiguous
+_CHUNK = r"[a-z0-9](?:-?[a-z0-9])*"
+PREVIEW_RE = re.compile(rf"^{_CHUNK}--({_CHUNK})\.{re.escape(BASE)}$")
 
 
 def authorized_hosts() -> set[str]:
@@ -33,11 +45,44 @@ def authorized_hosts() -> set[str]:
     return hosts
 
 
+def preview_upstreams() -> dict[str, str]:
+    """{main hostname -> upstream ip:port} for every push-to-deploy host with previews."""
+    ups: dict[str, str] = {}
+    for path in glob.glob(os.path.join(ROUTES_DIR, "wy-previews-*.caddy")):
+        with open(path) as f:
+            first = f.readline().split()
+            # marker line: # wy-preview <host> <upstream>
+            if len(first) == 4 and first[:2] == ["#", "wy-preview"]:
+                ups[first[2]] = first[3]
+    return ups
+
+
+def preview_exists(upstream: str, domain: str) -> bool:
+    """True only when the VM's PREVIEW block answered (it stamps X-Wy-Preview) — an app
+    that returns 200 for every Host can't be used to mint certs for made-up slugs."""
+    req = urllib.request.Request(f"http://{upstream}/", method="HEAD", headers={"Host": domain})
+    try:
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return r.status < 400 and r.headers.get("X-Wy-Preview") == "1"
+    except Exception:
+        return False  # VM down / 404 / timeout — no cert
+
+
+def authorize(domain: str) -> bool:
+    if domain in authorized_hosts():
+        return True
+    m = PREVIEW_RE.match(domain)
+    if not m:
+        return False
+    upstream = preview_upstreams().get(f"{m.group(1)}.{BASE}")
+    return bool(upstream) and preview_exists(upstream, domain)
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         q = parse_qs(urlparse(self.path).query)
         domain = (q.get("domain") or [""])[0].lower().strip(".")
-        ok = domain in authorized_hosts()
+        ok = authorize(domain)
         self.send_response(200 if ok else 403)
         self.end_headers()
         self.wfile.write(b"ok" if ok else b"denied")

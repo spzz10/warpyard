@@ -1,0 +1,368 @@
+{#
+  Warpyard UI macros. Contract: design/DESIGN-SYSTEM.md section 6 (signatures) and section 4 (markup).
+  Import: {% import "components/ui.html" as ui with context %}
+  Text arguments are autoescaped. `extra` (attributes for the interactive element) and caller() output are
+  inserted raw. Ids default to wy-<name> so labels always bind.
+  Sprite symbols referenced here: arrow-down, arrow-up, arrow-up-down, check, chevron-down, chevron-right,
+  circle-alert, circle-check, copy, ellipsis, info, moon, server, triangle-alert, x.
+#}
+
+{#- ---- private helpers (not importable) ---- -#}
+{% macro _x(extra) -%}{% if extra %} {{ extra|safe }}{% endif %}{%- endmacro %}
+
+{% macro _sprite() -%}{% if asset is defined %}{{ asset('icons.svg') }}{% else %}/static/icons.svg{% endif %}{%- endmacro %}
+
+{% macro _icon(name, size=16, label=None, cls="") -%}
+<svg class="wy-icon{% if size == 12 %} wy-icon--sm{% elif size == 20 %} wy-icon--lg{% elif size == 24 %} wy-icon--xl{% endif %}{% if cls %} {{ cls }}{% endif %}" width="{{ size }}" height="{{ size }}"{% if label %} role="img" aria-label="{{ label }}"{% else %} aria-hidden="true"{% endif %}><use href="{{ _sprite() }}#{{ name }}"></use></svg>
+{%- endmacro %}
+
+{% macro _btn_class(variant, size, icon_only, block) -%}
+wy-btn{% if variant == "primary" %} wy-btn--primary{% elif variant == "ghost" %} wy-btn--ghost{% elif variant == "danger" %} wy-btn--danger{% elif variant == "danger-primary" %} wy-btn--danger wy-btn--primary{% endif %}{% if size == "sm" %} wy-btn--sm{% endif %}{% if icon_only %} wy-btn--icon{% endif %}{% if block %} wy-btn--block{% endif %}
+{%- endmacro %}
+
+{% macro _spinner() -%}
+<svg class="wy-btn__spinner" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="40 17"></circle></svg>
+{%- endmacro %}
+
+{% macro _btn(label, variant, size, type, href, icon, icon_right, loading, disabled, block, extra, icon_only=False, inner=None) -%}
+{%- set cls = _btn_class(variant, size, icon_only, block) -%}
+{%- if href -%}
+<a class="{{ cls }}" href="{{ href }}"{% if icon_only %} aria-label="{{ label }}"{% endif %}{% if disabled %} aria-disabled="true" tabindex="-1"{% endif %}{% if loading %} aria-busy="true"{% endif %}{{ _x(extra) }}>
+{%- else -%}
+<button class="{{ cls }}" type="{{ type }}"{% if icon_only %} aria-label="{{ label }}"{% endif %}{% if disabled %} disabled{% endif %}{% if loading %} aria-busy="true"{% endif %}{{ _x(extra) }}>
+{%- endif -%}
+{%- if loading %}{{ _spinner() }}{% endif -%}
+{%- if icon %}{{ _icon(icon) }}{% endif -%}
+{%- if icon_only %}{% elif inner is not none %}{{ inner }}{% else %}{{ label }}{% endif -%}
+{%- if icon_right %}{{ _icon(icon_right) }}{% endif -%}
+{%- if href %}</a>{% else %}</button>{% endif -%}
+{%- endmacro %}
+
+{% macro _describedby(fid, help, error) -%}
+{% if help or error %} aria-describedby="{% if help %}{{ fid }}-help{% endif %}{% if help and error %} {% endif %}{% if error %}{{ fid }}-error{% endif %}"{% endif %}
+{%- endmacro %}
+
+{% macro _field_notes(fid, help, error) -%}
+{% if help %}<p class="wy-help" id="{{ fid }}-help">{{ help }}</p>{% endif %}
+{%- if error %}<p class="wy-error" id="{{ fid }}-error" role="alert">{{ error }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro _check(kind, name, label, checked, value, id, help, disabled, extra) -%}
+{%- set fid = id or ("wy-" ~ name ~ (("-" ~ (value|string|replace(" ", "-"))) if kind == "radio" else "")) -%}
+<label class="wy-{{ kind }}" for="{{ fid }}">
+<input class="wy-{{ kind }}__input" type="{{ 'radio' if kind == 'radio' else 'checkbox' }}"{% if kind == "switch" %} role="switch"{% endif %} id="{{ fid }}" name="{{ name }}"{% if checked %} checked{% endif %} value="{{ value }}"{% if disabled %} disabled{% endif %}{% if help %} aria-describedby="{{ fid }}-help"{% endif %}{{ _x(extra) }}>
+{% if kind == "switch" %}<span class="wy-switch__track" aria-hidden="true"><span class="wy-switch__knob"></span></span>{% else %}<span class="wy-{{ kind }}__box" aria-hidden="true">{% if kind == "check" %}{{ _icon("check", 12) }}{% endif %}</span>{% endif %}
+<span class="wy-{{ kind }}__label">{{ label }}</span>
+</label>
+{%- if help %}<p class="wy-help" id="{{ fid }}-help">{{ help }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro _th_class(c) -%}
+{% if c.num %}wy-table__num {% endif %}{% if c.actions %}wy-table__actions {% endif %}{% if c.width %}wy-table__col--{{ c.width }} {% endif %}
+{%- endmacro %}
+
+{#- ---- icon and logo ---- -#}
+{% macro icon(name, size=16, label=None, cls="") -%}
+{{ _icon(name, size, label, cls) }}
+{%- endmacro %}
+
+{% macro logo(size=24, wordmark=True) -%}
+<span class="wy-logo"><svg class="wy-logo__mark" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24"{% if wordmark %} aria-hidden="true"{% else %} role="img" aria-label="Warpyard"{% endif %}><rect class="wy-logo__square" width="24" height="24" rx="6" fill="var(--wy-accent)"></rect><path class="wy-logo__w" d="M4.5 8 8 17 12 5 16 17 19.5 8" fill="none" stroke="var(--wy-text-on-accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>{% if wordmark %}<span class="wy-logo__text">Warpyard</span>{% endif %}</span>
+{%- endmacro %}
+
+{#- ---- buttons ---- -#}
+{% macro button(label, variant="secondary", size="md", type="button", href=None, icon=None, icon_right=None, loading=False, disabled=False, block=False, extra="") -%}
+{{ _btn(label, variant, size, type, href, icon, icon_right, loading, disabled, block, extra, False, caller() if caller is defined else None) }}
+{%- endmacro %}
+
+{% macro icon_button(icon, label, variant="ghost", size="md", type="button", href=None, extra="") -%}
+{{ _btn(label, variant, size, type, href, icon, None, False, False, False, extra, True, None) }}
+{%- endmacro %}
+
+{#- ---- fields ---- -#}
+{% macro field(name, label, type="text", value="", id=None, help=None, error=None, required=False, optional=False, placeholder=None, autocomplete=None, mono=False, extra="") -%}
+{%- set fid = id or ("wy-" ~ name) -%}
+<div class="wy-field">
+<label class="wy-label" for="{{ fid }}">{{ label }}{% if optional %} <span class="wy-label__optional">Optional</span>{% endif %}</label>
+<input class="wy-input{% if mono %} wy-input--mono{% endif %}" type="{{ type }}" id="{{ fid }}" name="{{ name }}"{% if value is not none and value != "" %} value="{{ value }}"{% endif %}{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if required %} required{% endif %}{% if error %} aria-invalid="true"{% endif %}{{ _describedby(fid, help, error) }}{{ _x(extra) }}>
+{{ _field_notes(fid, help, error) }}
+</div>
+{%- endmacro %}
+
+{% macro textarea(name, label, value="", rows=4, id=None, help=None, error=None, mono=False, extra="") -%}
+{%- set fid = id or ("wy-" ~ name) -%}
+<div class="wy-field">
+<label class="wy-label" for="{{ fid }}">{{ label }}</label>
+<textarea class="wy-textarea{% if mono %} wy-input--mono{% endif %}" id="{{ fid }}" name="{{ name }}" rows="{{ rows }}"{% if error %} aria-invalid="true"{% endif %}{{ _describedby(fid, help, error) }}{{ _x(extra) }}>{{ value }}</textarea>
+{{ _field_notes(fid, help, error) }}
+</div>
+{%- endmacro %}
+
+{% macro select(name, label, options, selected=None, id=None, help=None, error=None, extra="") -%}
+{%- set fid = id or ("wy-" ~ name) -%}
+<div class="wy-field">
+<label class="wy-label" for="{{ fid }}">{{ label }}</label>
+<div class="wy-select-wrap">
+<select class="wy-select" id="{{ fid }}" name="{{ name }}"{% if error %} aria-invalid="true"{% endif %}{{ _describedby(fid, help, error) }}{{ _x(extra) }}>
+{%- for opt in options %}<option value="{{ opt[0] }}"{% if selected is not none and opt[0]|string == selected|string %} selected{% endif %}>{{ opt[1] }}</option>{% endfor -%}
+</select>
+{{ _icon("chevron-down") }}
+</div>
+{{ _field_notes(fid, help, error) }}
+</div>
+{%- endmacro %}
+
+{% macro checkbox(name, label, checked=False, value="1", id=None, help=None, disabled=False, extra="") -%}
+{{ _check("check", name, label, checked, value, id, help, disabled, extra) }}
+{%- endmacro %}
+
+{% macro radio(name, label, value, checked=False, id=None, help=None, extra="") -%}
+{{ _check("radio", name, label, checked, value, id, help, False, extra) }}
+{%- endmacro %}
+
+{% macro switch(name, label, checked=False, id=None, help=None, disabled=False, extra="") -%}
+{{ _check("switch", name, label, checked, "1", id, help, disabled, extra) }}
+{%- endmacro %}
+
+{#- Attribute spacing after value="..." is byte-compatible with the capacity tests (see design/audit/A8-js-selectors.md). -#}
+{% macro option(name, value, title, meta=None, checked=False, disabled=False, tag=None, extra="") -%}
+<label class="wy-option{% if disabled %} wy-option--disabled{% endif %}">
+<input type="radio" class="wy-option__input" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %}{% if disabled %}{% if not checked %} {% endif %} disabled{% endif %}{{ _x(extra) }}>
+{% if caller is defined %}{{ caller() }}{% else %}<span class="wy-option__title">{{ title }}</span>{% if meta %}<span class="wy-option__meta wy-mono">{{ meta }}</span>{% endif %}{% endif %}
+{%- if tag %}<span class="wy-option__tag">{{ tag }}</span>{% endif %}
+</label>
+{%- endmacro %}
+
+{#- ---- menu ---- -#}
+{% macro menu(label="More actions", icon="ellipsis", align="right", extra="") -%}
+<div class="wy-menu" data-wy-menu{{ _x(extra) }}>
+<button class="wy-btn wy-btn--ghost wy-btn--icon" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="{{ label }}">{{ _icon(icon) }}</button>
+<div class="wy-menu__list{% if align == 'left' %} wy-menu__list--left{% endif %}" role="menu" hidden>
+{{ caller() }}
+</div>
+</div>
+{%- endmacro %}
+
+{% macro menu_item(label, href=None, icon=None, danger=False, extra="") -%}
+{%- if href -%}
+<a class="wy-menu__item{% if danger %} wy-menu__item--danger{% endif %}" role="menuitem" href="{{ href }}"{{ _x(extra) }}>{% if icon %}{{ _icon(icon) }}{% endif %}{{ label }}</a>
+{%- else -%}
+<button class="wy-menu__item{% if danger %} wy-menu__item--danger{% endif %}" role="menuitem" type="button"{{ _x(extra) }}>{% if icon %}{{ _icon(icon) }}{% endif %}{{ label }}</button>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro menu_form_item(label, action, icon=None, danger=False, confirm_dialog=None, extra="") -%}
+{%- if confirm_dialog -%}
+<button class="wy-menu__item{% if danger %} wy-menu__item--danger{% endif %}" role="menuitem" type="button" aria-haspopup="dialog" data-wy-open="{{ confirm_dialog }}" data-wy-action="{{ action }}"{{ _x(extra) }}>{% if icon %}{{ _icon(icon) }}{% endif %}{{ label }}</button>
+{%- else -%}
+<form method="post" action="{{ action }}">{% if csrf_token is defined %}<input type="hidden" name="_csrf" value="{{ csrf_token() }}">{% endif %}<button class="wy-menu__item{% if danger %} wy-menu__item--danger{% endif %}" role="menuitem" type="submit"{{ _x(extra) }}>{% if icon %}{{ _icon(icon) }}{% endif %}{{ label }}</button></form>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro menu_sep() -%}<hr class="wy-menu__sep">{%- endmacro %}
+
+{#- ---- page header and card ---- -#}
+{% macro page_header(title, description=None, count=None) -%}
+<header class="wy-page-header">
+<div class="wy-page-header__text">
+<h1 class="wy-page-header__title">{{ title }}{% if count is not none %} <span class="wy-page-header__count">{{ count }}</span>{% endif %}</h1>
+{%- if description %}<p class="wy-page-header__desc">{{ description }}</p>{% endif %}
+</div>
+{%- if caller is defined %}<div class="wy-page-header__actions">{{ caller() }}</div>{% endif %}
+</header>
+{%- endmacro %}
+
+{% macro card(title=None, actions_html="", flush=False, id=None, extra="", footer_html="") -%}
+<section class="wy-card{% if flush %} wy-card--flush{% endif %}"{% if id %} id="{{ id }}"{% endif %}{{ _x(extra) }}>
+{%- if title or actions_html %}
+<header class="wy-card__header">{% if title %}<h2 class="wy-card__title">{{ title }}</h2>{% endif %}{% if actions_html %}<div class="wy-card__actions">{{ actions_html|safe }}</div>{% endif %}</header>
+{%- endif %}
+<div class="wy-card__body">{{ caller() }}</div>
+{%- if footer_html %}<footer class="wy-card__footer">{{ footer_html|safe }}</footer>{% endif %}
+</section>
+{%- endmacro %}
+
+{#- ---- tabs and breadcrumbs ---- -#}
+{% macro tabs(id, tabs, active, hash=True, label="Sections", tab_prefix="wy-tab-", panel_prefix="wy-panel-") -%}
+<div class="wy-tabs" data-wy-tabs="{{ id }}"{% if hash %} data-wy-tabs-hash{% endif %}>
+<div class="wy-tabs__list" role="tablist" aria-label="{{ label }}" data-wy-scroll-cue>
+{%- for t in tabs %}
+<button class="wy-tab" role="tab" type="button" id="{{ tab_prefix }}{{ t.id }}" aria-selected="{{ 'true' if t.id == active else 'false' }}"{% if t.id != active %} tabindex="-1"{% endif %} aria-controls="{{ panel_prefix }}{{ t.id }}" data-tab="{{ t.id }}">{{ t.label }}{% if t.count is defined and t.count is not none %} <span class="wy-tab__count">{{ t.count }}</span>{% endif %}</button>
+{%- endfor %}
+</div>
+</div>
+{%- endmacro %}
+
+{% macro tabpanel(id, tabs_id, active, tab_prefix="wy-tab-", panel_prefix="wy-panel-") -%}
+<div class="wy-tabpanel" role="tabpanel" id="{{ panel_prefix }}{{ id }}" aria-labelledby="{{ tab_prefix }}{{ id }}" data-tab="{{ id }}"{% if id != active %} hidden{% endif %}>{{ caller() }}</div>
+{%- endmacro %}
+
+{#- The current item's label sits in its own span so it can shrink with an ellipsis in the topbar. -#}
+{% macro breadcrumbs(items) -%}
+<nav class="wy-breadcrumbs" aria-label="Breadcrumb"><ol>
+{%- for it in items %}<li{% if not it[1] %} aria-current="page"{% endif %}>{% if not loop.first %}{{ _icon("chevron-right", cls="wy-breadcrumbs__sep") }}{% endif %}{% if it[1] %}<a href="{{ it[1] }}">{{ it[0] }}</a>{% else %}<span class="wy-breadcrumbs__current">{{ it[0] }}</span>{% endif %}</li>{% endfor -%}
+</ol></nav>
+{%- endmacro %}
+
+{#- ---- dialogs ---- -#}
+{% macro dialog(id, title, size="md", sheet=False, extra="") -%}
+<dialog class="wy-dialog{% if size == 'lg' %} wy-dialog--lg{% endif %}{% if sheet %} wy-dialog--sheet{% endif %}" id="{{ id }}" aria-labelledby="{{ id }}-title"{{ _x(extra) }}>
+<div class="wy-dialog__header"><h2 class="wy-dialog__title" id="{{ id }}-title">{{ title }}</h2>{{ icon_button("x", "Close", extra="data-wy-close") }}</div>
+{{ caller() }}
+</dialog>
+{%- endmacro %}
+
+{% macro dialog_body() -%}<div class="wy-dialog__body">{{ caller() }}</div>{%- endmacro %}
+
+{% macro dialog_footer() -%}<div class="wy-dialog__footer">{{ caller() }}</div>{%- endmacro %}
+
+{% macro confirm_dialog(id, title, body, action, confirm_label="Delete", danger=True, type_name=None, method="post", extra="", form_extra="") -%}
+<dialog class="wy-dialog wy-dialog--confirm" id="{{ id }}" aria-labelledby="{{ id }}-title"{{ _x(extra) }}>
+{%- if method|lower == "post" %}
+<form method="post" action="{{ action }}"{{ _x(form_extra) }}>{% if csrf_token is defined %}<input type="hidden" name="_csrf" value="{{ csrf_token() }}">{% endif %}
+{%- else %}
+<form method="{{ method }}" action="{{ action }}"{{ _x(form_extra) }}>
+{%- endif %}
+<div class="wy-dialog__header"><h2 class="wy-dialog__title" id="{{ id }}-title">{{ title }}</h2>{{ icon_button("x", "Close", extra="data-wy-close") }}</div>
+<div class="wy-dialog__body">
+<p>{{ body }}</p>
+{%- if type_name %}
+<div class="wy-field">
+<label class="wy-label" for="{{ id }}-name">Type <b data-wy-confirm-label>{{ type_name }}</b> to confirm</label>
+<input class="wy-input wy-input--mono" type="text" id="{{ id }}-name" data-wy-confirm-name="{{ type_name }}" autocomplete="off" autocapitalize="off" spellcheck="false">
+</div>
+{%- endif %}
+</div>
+<div class="wy-dialog__footer">{{ button("Cancel", extra="data-wy-close") }}{{ button(confirm_label, "danger-primary" if danger else "primary", type="submit", disabled=(type_name is not none), extra="data-wy-confirm-submit") }}</div>
+</form>
+</dialog>
+{%- endmacro %}
+
+{#- ---- table ---- -#}
+{% macro table(columns, dense=True, stack=True, id=None, caption=None) -%}
+<div class="wy-table-wrap" data-wy-scroll-cue>
+<table class="wy-table{% if not dense %} wy-table--comfortable{% endif %}{% if stack %} wy-table--stack{% endif %}"{% if id %} id="{{ id }}"{% endif %}>
+{%- if caption %}<caption class="wy-visually-hidden">{{ caption }}</caption>{% endif %}
+<thead><tr>
+{%- for c in columns %}{% set thc = _th_class(c)|trim %}
+<th scope="col"{% if c.key %} data-key="{{ c.key }}"{% endif %}{% if c.sort %} aria-sort="{{ c.sort }}"{% endif %}{% if thc %} class="{{ thc }}"{% endif %}>
+{%- if c.sort %}<span class="wy-table__sort">{{ c.label }} {{ _icon("arrow-up" if c.sort == "ascending" else ("arrow-down" if c.sort == "descending" else "arrow-up-down")) }}</span>
+{%- elif c.actions %}<span class="wy-visually-hidden">{{ c.label or "Actions" }}</span>
+{%- else %}{{ c.label }}{% endif %}</th>
+{%- endfor %}
+</tr></thead>
+<tbody>
+{{ caller() }}
+</tbody>
+</table>
+</div>
+{%- endmacro %}
+
+{% macro table_empty(cols, text, action_label=None, action_href=None, icon="server") -%}
+<tr class="wy-table__empty"><td colspan="{{ cols }}">{{ empty(text, icon, action_label, action_href) }}</td></tr>
+{%- endmacro %}
+
+{% macro table_loading(cols, rows=5) -%}
+<tr class="wy-table__loading"><td colspan="{{ cols }}" aria-busy="true"><span class="wy-visually-hidden">Loading</span>{{ skeleton("text", rows) }}</td></tr>
+{%- endmacro %}
+
+{#- ---- badges ---- -#}
+{% macro badge(label, tone="neutral", dot=True, pulse=False, icon=None) -%}
+<span class="wy-badge wy-badge--{{ tone }}">{% if icon %}{{ _icon(icon, 12) }}{% elif dot %}<span class="wy-badge__dot{% if pulse %} wy-badge__dot--pulse{% endif %}"></span>{% endif %}{{ label }}</span>
+{%- endmacro %}
+
+{#- Labels copied from app/web.py STATUS_TONE; tones from the contract, section 3. -#}
+{% macro status_badge(status, label=None) -%}
+{%- set s = (status or "unknown")|string|lower -%}
+{%- set labels = {
+  "running": "Running",
+  "provisioning": "Creating",
+  "booting": "Booting",
+  "starting": "Starting",
+  "stopping": "Stopping",
+  "rebooting": "Rebooting",
+  "rebuilding": "Rebuilding",
+  "resizing": "Resizing",
+  "restoring": "Restoring",
+  "waking": "Waking",
+  "stopped": "Stopped",
+  "sleeping": "Sleeping",
+  "pending": "Pending",
+  "suspended": "Suspended",
+  "destroying": "Deleting",
+  "deleting": "Deleting",
+  "error": "Error"
+} -%}
+{%- set working = ["provisioning", "booting", "starting", "stopping", "rebooting", "rebuilding", "resizing", "restoring", "waking"] -%}
+{%- if s == "running" %}{% set tone = "success" %}
+{%- elif s in working %}{% set tone = "info" %}
+{%- elif s in ["pending", "suspended", "destroying", "deleting"] %}{% set tone = "warning" %}
+{%- elif s == "error" %}{% set tone = "danger" %}
+{%- else %}{% set tone = "neutral" %}{% endif -%}
+{{ badge(label or labels.get(s, s|capitalize), tone, pulse=(s in working), icon=("moon" if s == "sleeping" else None)) }}
+{%- endmacro %}
+
+{#- ---- key-value, stats, quota ---- -#}
+{% macro kv() -%}<dl class="wy-kv">{{ caller() }}</dl>{%- endmacro %}
+
+{% macro kv_row(label, value=None, mono=False, note=None) -%}
+<div class="wy-kv__row"><dt>{{ label }}</dt><dd{% if mono %} class="wy-mono"{% endif %}>{% if caller is defined %}{{ caller() }}{% elif value is not none %}{{ value }}{% endif %}{% if note %}<div class="wy-kv__note">{{ note }}</div>{% endif %}</dd></div>
+{%- endmacro %}
+
+{% macro stat(label, value, delta=None, delta_tone="neutral", mono=True) -%}
+<div class="wy-stat"><div class="wy-stat__label">{{ label }}</div><div class="wy-stat__value{% if mono %} wy-mono{% endif %}">{{ value }}</div>{% if delta is not none %}<div class="wy-stat__delta wy-stat__delta--{{ delta_tone }}">{% if delta_tone == "up" %}{{ _icon("arrow-up", 12) }}{% elif delta_tone == "down" %}{{ _icon("arrow-down", 12) }}{% endif %}{{ delta }}</div>{% endif %}</div>
+{%- endmacro %}
+
+{% macro stat_row() -%}<div class="wy-stat-row">{{ caller() }}</div>{%- endmacro %}
+
+{#- The inline width on the fill is the one permitted inline style (geometry from data). -#}
+{% macro quota(label, used, limit, unit="") -%}
+{%- set pct = (used / limit * 100) if limit else 0 -%}
+{%- set pct_i = ([pct, 100]|min)|round|int -%}
+<div class="wy-quota{% if pct >= 100 %} wy-quota--over{% elif pct >= 80 %} wy-quota--warn{% endif %}">
+<div class="wy-quota__head"><span class="wy-quota__label">{{ label }}</span><span class="wy-quota__value wy-mono">{{ used }} of {{ limit }}{% if unit %} {{ unit }}{% endif %}</span></div>
+<div class="wy-quota__bar" role="progressbar" aria-valuemin="0" aria-valuemax="{{ limit }}" aria-valuenow="{{ used }}" aria-label="{{ label }} used"><div class="wy-quota__fill" style="width: {{ pct_i }}%"></div></div>
+</div>
+{%- endmacro %}
+
+{#- ---- code, command, kbd ---- -#}
+{% macro code(text, lang=None, copy=True, id=None) -%}
+<div class="wy-code">
+{%- if lang or copy %}<div class="wy-code__bar">{% if lang %}<span class="wy-code__lang">{{ lang }}</span>{% endif %}{% if copy %}<button class="wy-btn wy-btn--ghost wy-btn--sm wy-btn--icon" type="button"{% if id %} data-wy-copy="#{{ id }}"{% else %} data-wy-copy data-copy="{{ text }}"{% endif %} aria-label="Copy">{{ _icon("copy") }}</button>{% endif %}</div>{% endif %}
+<pre{% if id %} id="{{ id }}"{% endif %}><code>{{ text }}</code></pre>
+</div>
+{%- endmacro %}
+
+{% macro command(text) -%}
+<span class="wy-cmd"><code>{{ text }}</code><button class="wy-cmd__copy" type="button" data-wy-copy data-copy="{{ text }}" aria-label="Copy command">{{ _icon("copy", 12) }}</button></span>
+{%- endmacro %}
+
+{% macro kbd(text) -%}<kbd class="wy-kbd">{{ text }}</kbd>{%- endmacro %}
+
+{#- ---- notice (inline, block-level; toasts are for transient feedback) ---- -#}
+{#- icon=None picks the tone's icon; icon=False renders none. Call form: the body is caller() output. -#}
+{% macro notice(text=None, tone="info", icon=None, extra="", actions_html="") -%}
+{%- set tone_icons = {"info": "info", "success": "circle-check", "warning": "triangle-alert", "danger": "circle-alert"} -%}
+<div class="wy-notice wy-notice--{{ tone }}"{{ _x(extra) }}>
+{%- if icon is not sameas false %}{{ _icon(icon or tone_icons.get(tone, "info")) }}{% endif -%}
+<div class="wy-notice__body">{% if caller is defined %}{{ caller() }}{% else %}{{ text }}{% endif %}</div>
+{%- if actions_html %}<div class="wy-notice__actions">{{ actions_html|safe }}</div>{% endif -%}
+</div>
+{%- endmacro %}
+
+{#- ---- toasts, empty, skeleton, tooltip, theme ---- -#}
+{% macro toast_region() -%}<div class="wy-toasts" id="wy-toasts" aria-live="polite" aria-atomic="false"></div>{%- endmacro %}
+
+{% macro flash(message, tone="info") -%}<div class="wy-toast" data-wy-toast="{{ tone }}" hidden>{{ message }}</div>{%- endmacro %}
+
+{% macro empty(text, icon="server", action_label=None, action_href=None, extra="") -%}
+<div class="wy-empty"{{ _x(extra) }}>{{ _icon(icon, 20, cls="wy-empty__icon") }}<p class="wy-empty__text">{{ text }}</p>{% if action_label and action_href %}<a class="wy-btn wy-btn--primary" href="{{ action_href }}">{{ action_label }}</a>{% endif %}</div>
+{%- endmacro %}
+
+{% macro skeleton(kind="text", lines=3, width=None) -%}
+{%- if kind == "block" %}<div class="wy-skeleton wy-skeleton--block" aria-hidden="true"></div>
+{%- else %}{% for i in range(lines) %}<div class="wy-skeleton wy-skeleton--text{% if width %} wy-skeleton--w-{{ width }}{% endif %}" aria-hidden="true"></div>{% endfor %}{% endif %}
+{%- endmacro %}
+
+{% macro tip(text) -%}data-wy-tip="{{ text }}"{%- endmacro %}
+

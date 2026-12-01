@@ -1,14 +1,11 @@
 """Platform-host (the tenant hypervisor) metrics for the admin Host page, shaped from the
 Proxmox node API.
 
-Read-only, member-facing (per-VM detail follows the Board share model; admins see
+Read-only, member-facing (members see only their own VMs in the per-VM table; admins see
 the whole fleet). Uses the power token: it carries WYNodeAudit
 (Sys.Audit + Datastore.Audit on /nodes/<node> and /storage — see docs/PVE-SETUP.md)
 for node status/rrddata and storage usage, plus the pool-wide VM.Audit it always
 had for per-VM stats."""
-
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from app.proxmox import ProxmoxClient
 from app.vmstats import _num
@@ -86,7 +83,7 @@ def series(timeframe: str = "hour") -> dict:
 
 def sparkline(values: list[float | None], width: int = 100, height: int = 28, pad: int = 2) -> dict | None:
     """SVG polyline/polygon point strings for a tile trend (rendered server-side so
-    HTMX swaps and the Board strip need no chart JS). Gaps are dropped, the y-scale
+    HTMX swaps need no chart JS). Gaps are dropped, the y-scale
     is 0..max — a spark shows shape, not exact values."""
     pts = [v for v in values if v is not None]
     if len(pts) < 2:
@@ -117,15 +114,10 @@ def _cpu_model(cpuinfo: dict) -> str:
     return f"{sockets}× {model}" if sockets > 1 and model else model
 
 
-def overview(db: Session, user) -> dict:
+def overview() -> dict:
     """Everything on the Host page except the charts: stat tiles (with trend sparks),
-    memory composition, top consumers, storage usage, and the live tenant-VM table.
-
-    Visible to every member; the per-VM table follows the Board's share model —
-    admins see the whole fleet, members see their own servers plus ones whose
-    owners opted onto the Board (Instance.shared)."""
-    from app.models import Instance  # local import: hoststats is imported by tests without app.main
-
+    memory composition and storage usage. Host-level facts only — nothing per tenant
+    or per VM is exposed here."""
     px = ProxmoxClient("power")
     st = px.node_status()
     mem = st.get("memory", {})
@@ -173,58 +165,6 @@ def overview(db: Session, user) -> dict:
             }
         )
 
-    admin = bool(user.is_admin)
-    raw_vms = px.cluster_vms()
-    vmids = [v["vmid"] for v in raw_vms]
-    by_vmid = {i.vmid: i for i in db.scalars(select(Instance).where(Instance.vmid.in_(vmids))).all()}
-    vms = []
-    for v in sorted(raw_vms, key=lambda v: v.get("name") or ""):
-        inst = by_vmid.get(v["vmid"])
-        mine = bool(inst and inst.user_id == user.id)
-        # members see the fleet through the Board's lens: their own + opted-in shares
-        if not admin and not mine and not (inst and inst.shared):
-            continue
-        running = v.get("status") == "running"
-        maxmem = v.get("maxmem") or 0
-        cpu = (v.get("cpu") or 0) if running else 0
-        vms.append(
-            {
-                "vmid": v["vmid"],
-                "name": v.get("name") or str(v["vmid"]),
-                "instance_id": inst.id if (inst and (mine or admin)) else None,
-                "owner": inst.user.email.split("@")[0] if inst else "—",
-                "running": running,
-                "cpu_pct": round(cpu * 100, 1) if running else None,
-                "maxcpu": v.get("maxcpu") or 0,
-                "cores_used": cpu * (v.get("maxcpu") or 0),
-                "mem_bytes": (v.get("mem") or 0) if running else 0,
-                "mem": fmt_bytes(v.get("mem")) if running else "—",
-                "maxmem": fmt_bytes(maxmem),
-                "mem_pct": round(100 * (v.get("mem") or 0) / maxmem) if running and maxmem else 0,
-                "uptime": fmt_uptime(v.get("uptime")) if running else "—",
-                "uptime_secs": int(v.get("uptime") or 0) if running else 0,
-            }
-        )
-
-    # top consumers among the visible fleet, ranked by impact on the host
-    def _bars(rows, key, fmt):
-        rows = [r for r in rows if r["running"] and r[key] > 0]
-        rows.sort(key=lambda r: r[key], reverse=True)
-        rows = rows[:5]
-        top = rows[0][key] if rows else 1
-        return [
-            {
-                "name": r["name"],
-                "instance_id": r["instance_id"],
-                "width": max(round(100 * r[key] / top), 2),
-                "value": fmt(r),
-            }
-            for r in rows
-        ]
-
-    top_cpu = _bars(vms, "cores_used", lambda r: f"{r['cores_used']:.2f} cores")
-    top_mem = _bars(vms, "mem_bytes", lambda r: fmt_bytes(r["mem_bytes"]))
-
     mem_total = mem.get("total") or 0
     mem_used = mem.get("used") or 0
     composition = None
@@ -256,32 +196,8 @@ def overview(db: Session, user) -> dict:
         "pve": (st.get("pveversion") or "").split("/")[1] if "/" in (st.get("pveversion") or "") else "",
         # kversion looks like "Linux 6.8.4-2-pve #1 SMP ..." — keep just the release
         "kernel": (st.get("kversion") or "").split()[1] if len((st.get("kversion") or "").split()) > 1 else "",
-        # fleet tallies always cover the whole host (they're capacity facts, not per-VM data)
-        "vms_running": sum(1 for r in raw_vms if r.get("status") == "running"),
-        "vms_total": len(raw_vms),
-        "alloc_vcpus": sum((r.get("maxcpu") or 0) for r in raw_vms),
-        "alloc_mem": fmt_bytes(sum((r.get("maxmem") or 0) for r in raw_vms)),
-        "admin": admin,
         "net_now": net_now,
         "sparks": sparks,
         "composition": composition,
-        "top_cpu": top_cpu,
-        "top_mem": top_mem,
         "storage": storage,
-        "vms": vms,
-    }
-
-
-def snapshot() -> dict:
-    """Tiny host summary for the Board's Platform-health strip (2 cheap reads)."""
-    px = ProxmoxClient("power")
-    st = px.node_status()
-    mem = st.get("memory", {})
-    fleet = px.cluster_vms()
-    return {
-        "cpu_pct": round((st.get("cpu") or 0) * 100, 1),
-        "mem_pct": round(100 * (mem.get("used") or 0) / mem["total"]) if mem.get("total") else 0,
-        "vms_running": sum(1 for v in fleet if v.get("status") == "running"),
-        "vms_total": len(fleet),
-        "uptime": fmt_uptime(st.get("uptime")),
     }

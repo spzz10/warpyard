@@ -16,13 +16,11 @@ def _num(row: dict, key: str) -> float | None:
     return None
 
 
-def series(vmid: int, timeframe: str = "hour") -> dict:
-    """Chart-ready payload: {timeframe, points: [{t, cpu%, mem, maxmem, netin, netout,
-    diskread, diskwrite}], now: <last live point>}. Gaps stay as nulls so charts can
-    show them honestly instead of interpolating over downtime."""
-    if timeframe not in TIMEFRAMES:
-        raise ValueError(f"timeframe must be one of {', '.join(TIMEFRAMES)}")
-    rows = ProxmoxClient("power").vm_rrddata(vmid, timeframe)
+def points(vmid: int, timeframe: str, virt: str = "qemu") -> list[dict]:
+    """Shaped rrd points for ANY PVE timeframe (hour/day/week/month/year), oldest first —
+    the internal building block behind `series` (which restricts the dashboard to TIMEFRAMES)
+    and the auto-sleep idle check (which reads week/month windows)."""
+    rows = ProxmoxClient("power").vm_rrddata(vmid, timeframe, vt=virt)
     points = []
     for row in sorted(rows, key=lambda r: r.get("time") or 0):
         t = row.get("time")
@@ -41,5 +39,15 @@ def series(vmid: int, timeframe: str = "hour") -> dict:
                 "diskwrite": _num(row, "diskwrite"),
             }
         )
-    now = next((p for p in reversed(points) if p["cpu"] is not None), None)
-    return {"timeframe": timeframe, "points": points, "now": now}
+    return points
+
+
+def series(vmid: int, timeframe: str = "hour", virt: str = "qemu") -> dict:
+    """Chart-ready payload: {timeframe, points: [{t, cpu%, mem, maxmem, netin, netout,
+    diskread, diskwrite}], now: <last live point>}. Gaps stay as nulls so charts can
+    show them honestly instead of interpolating over downtime."""
+    if timeframe not in TIMEFRAMES:
+        raise ValueError(f"timeframe must be one of {', '.join(TIMEFRAMES)}")
+    pts = points(vmid, timeframe, virt)
+    now = next((p for p in reversed(pts) if p["cpu"] is not None), None)
+    return {"timeframe": timeframe, "points": pts, "now": now}

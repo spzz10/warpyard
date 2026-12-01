@@ -1,0 +1,23 @@
+# Template: warpyard-worker@1, warpyard-worker@2, ... — one job worker process per
+# instance. %i becomes WORKER_ID, which gives the instance a STABLE worker id so it
+# can reclaim only its own stranded jobs on restart, and makes instance 1 the sweep
+# leader (nightly backups/restarts, domain rechecks, auto-sleep). See app/jobs/worker.py.
+[Unit]
+Description=Warpyard provisioning worker %i
+After=network.target postgresql.service
+PartOf=warpyard-workers.target
+
+[Service]
+User=warpyard
+WorkingDirectory=/opt/warpyard
+EnvironmentFile=/opt/warpyard/.env.local
+Environment=WORKER_ID=%i
+ExecStart=/opt/warpyard/.venv/bin/python -m app.jobs.worker
+Restart=always
+RestartSec=3
+# give a running job a chance to finish before SIGKILL; a killed job is reclaimed by
+# this same instance on its next start (stable id) — see docs/BACKUPS.md "Workers"
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

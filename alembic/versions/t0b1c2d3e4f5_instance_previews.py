@@ -1,0 +1,26 @@
+"""instances.previews_enabled — per-server branch-preview toggle
+
+Revision ID: t0b1c2d3e4f5
+Revises: s9a0b1c2d3e4
+Create Date: 2026-07-23 12:00:00.000000
+
+"""
+
+from typing import Sequence, Union
+
+from alembic import op
+import sqlalchemy as sa
+
+
+revision: str = "t0b1c2d3e4f5"
+down_revision: Union[str, Sequence[str], None] = "s9a0b1c2d3e4"
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+
+def upgrade() -> None:
+    op.add_column("instances", sa.Column("previews_enabled", sa.Boolean(), nullable=False, server_default="0"))
+
+
+def downgrade() -> None:
+    op.drop_column("instances", "previews_enabled")

@@ -18,6 +18,8 @@ ignore = [
 # edge agent is a trusted ops script: it fetches the control-plane URL over WG (S310)
 # and runs `caddy` from PATH via systemd (S607) — both intentional.
 "edge/*" = ["S310", "S603", "S607", "SIM105", "SIM115", "PLW1514"]
+# design/tools are local dev-only tools: fake seed credentials, a /tmp scratch path, random synthetic metrics and an openssl call for a self-signed cert.
+"design/tools/*" = ["S105", "S106", "S108", "S311", "S603", "S607"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

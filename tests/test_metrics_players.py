@@ -1,5 +1,5 @@
 """Metrics endpoint (owner-gated rrd series for the charts) and live player counts
-surfaced through connect_info onto the server page, dashboard cards and board."""
+surfaced through connect_info onto the server page and dashboard cards."""
 
 from app import gamequery, security, vmstats
 from app.models import EdgeMapping, Image, Instance, User
@@ -12,7 +12,7 @@ def _login(client, db, user):
     assert r.status_code in (200, 303)
 
 
-def _game_instance(db, seeded, owner, label="mc1", shared=False):
+def _game_instance(db, seeded, owner, label="mc1"):
     game = db.query(Image).filter_by(slug="minecraft").one_or_none()
     if not game:
         game = Image(
@@ -36,7 +36,6 @@ def _game_instance(db, seeded, owner, label="mc1", shared=False):
         hostname=f"{label}.warpyard.test",
         status="running",
         vmid=91000 + owner.id,
-        shared=shared,
     )
     db.add(i)
     db.flush()
@@ -59,7 +58,7 @@ def test_metrics_shape_and_timeframe(client, db, seeded, monkeypatch):
     i = _game_instance(db, seeded, seeded["user"])
     _login(client, db, seeded["user"])
 
-    def fake_series(vmid, tf="hour"):
+    def fake_series(vmid, tf="hour", virt="qemu"):
         if tf not in ("hour", "day", "week"):  # mirror the real validation
             raise ValueError(tf)
         return {"timeframe": tf, "points": [{"t": 1, "cpu": 1.5}], "now": {"cpu": 1.5}}
@@ -72,15 +71,13 @@ def test_metrics_shape_and_timeframe(client, db, seeded, monkeypatch):
     assert client.get(f"/servers/{i.id}/metrics.json?timeframe=year").status_code == 422
 
 
-def test_players_on_server_page_and_board(client, db, seeded, monkeypatch):
+def test_players_on_server_page(client, db, seeded, monkeypatch):
     gamequery.clear_cache()
     monkeypatch.setattr(gamequery, "players_for_slug", lambda slug, host, port: {"online": 3, "max": 20})
-    i = _game_instance(db, seeded, seeded["user"], shared=True)
+    i = _game_instance(db, seeded, seeded["user"])
     _login(client, db, seeded["user"])
     page = client.get(f"/servers/{i.id}").text
     assert "3 / 20 playing" in page
-    board = client.get("/board").text
-    assert "3 / 20 playing" in board
 
 
 def test_players_absent_when_query_fails(client, db, seeded, monkeypatch):

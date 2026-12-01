@@ -15,6 +15,9 @@ REBUILDING = "rebuilding"
 RESIZING = "resizing"
 RESTORING = "restoring"  # rolling back to a snapshot
 SUSPENDED = "suspended"
+# Powered off by the auto-sleep idle check (scale-to-zero). Distinct from STOPPED so a server
+# the USER stopped never wakes by itself: only a sleeping server is woken by a web visit.
+SLEEPING = "sleeping"
 DESTROYING = "destroying"
 DESTROYED = "destroyed"
 ERROR = "error"
@@ -31,6 +34,7 @@ ALL_STATES = {
     RESIZING,
     RESTORING,
     SUSPENDED,
+    SLEEPING,
     DESTROYING,
     DESTROYED,
     ERROR,
@@ -42,8 +46,10 @@ TRANSITIONS: dict[str, set[str]] = {
     PROVISIONING: {BOOTING, RUNNING, ERROR, DESTROYING},
     BOOTING: {RUNNING, STOPPING, ERROR, DESTROYING},
     RUNNING: {STOPPING, REBOOTING, REBUILDING, RESIZING, RESTORING, SUSPENDED, DESTROYING, ERROR},
-    STOPPING: {STOPPED, ERROR, DESTROYING},
+    STOPPING: {STOPPED, SLEEPING, ERROR, DESTROYING},  # -> sleeping only via instance.sleep
     STOPPED: {STARTING, REBUILDING, RESIZING, RESTORING, SUSPENDED, DESTROYING, ERROR},
+    # same exits as stopped: a wake (web visit) or user start goes through starting
+    SLEEPING: {STARTING, REBUILDING, RESIZING, RESTORING, SUSPENDED, DESTROYING, ERROR},
     STARTING: {RUNNING, BOOTING, ERROR, DESTROYING},
     REBOOTING: {RUNNING, ERROR, DESTROYING},
     REBUILDING: {RUNNING, BOOTING, ERROR, DESTROYING},
@@ -58,19 +64,25 @@ TRANSITIONS: dict[str, set[str]] = {
 
 # job type -> states it may be enqueued from
 VERB_FROM_STATES: dict[str, set[str]] = {
-    "instance.start": {STOPPED},
+    "instance.start": {STOPPED, SLEEPING},
     "instance.stop": {RUNNING},
     "instance.reboot": {RUNNING},
-    "instance.rebuild": {RUNNING, STOPPED, ERROR},
-    "instance.resize": {RUNNING, STOPPED},
+    "instance.rebuild": {RUNNING, STOPPED, SLEEPING, ERROR},
+    "instance.resize": {RUNNING, STOPPED, SLEEPING},
     "instance.destroy": ALL_STATES - TERMINAL_STATES,
-    "instance.suspend": {RUNNING, STOPPED},
+    "instance.suspend": {RUNNING, STOPPED, SLEEPING},
     "instance.unsuspend": {SUSPENDED},
-    "instance.snapshot": {RUNNING, STOPPED},
+    "instance.snapshot": {RUNNING, STOPPED, SLEEPING},
     "instance.await_ready": {BOOTING},  # internal: poll until the OS is up, then -> running
-    "instance.rollback": {RUNNING, STOPPED},
-    "instance.backup": {RUNNING, STOPPED},  # vzdump snapshot mode works live; status unchanged
-    "instance.restore_backup": {RUNNING, STOPPED, ERROR},  # a backup is also the disaster exit
+    "instance.rollback": {RUNNING, STOPPED, SLEEPING},
+    "instance.backup": {RUNNING, STOPPED, SLEEPING},  # vzdump snapshot mode works live; status unchanged
+    "instance.restore_backup": {RUNNING, STOPPED, SLEEPING, ERROR},  # a backup is also the disaster exit
+    # auto-sleep (internal, scheduled): a graceful stop that lands in sleeping instead of stopped
+    "instance.sleep": {RUNNING},
+    # wake-on-visit (internal, from the edge): start + readiness gate so the edge keeps showing
+    # the "waking up" page until the OS actually answers
+    "instance.wake": {SLEEPING},
+    "image.save": {RUNNING, STOPPED, SLEEPING},  # full clone from a temp snapshot; source status unchanged
 }
 
 

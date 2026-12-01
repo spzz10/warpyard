@@ -1,26 +1,22 @@
-<div class="btn-row" id="controls" hx-get="/servers/{{ b.id }}/controls" hx-trigger="every 3s [document.visibilityState=='visible']"
+{% import "components/ui.html" as ui with context -%}
+{#- Power controls, polled every 3 s by the server page and morphed in place. Only the buttons that
+    change with the power state live here; Resize, Rebuild and Delete sit in the page's overflow
+    menu outside this morph target so the poll can never snap the menu or a dialog shut. -#}
+<div class="wy-btn-group" id="controls" hx-get="/servers/{{ b.id }}/controls" hx-trigger="every 3s" data-wy-poll
      hx-ext="morph" hx-swap="morph:outerHTML">
   {% if b.running %}
-  <a class="btn go" href="/servers/{{ b.id }}/console" target="_blank" rel="noopener">Open console</a>
-  <button class="btn" hx-post="/servers/{{ b.id }}/reboot" hx-target="#controls" hx-swap="none">Reboot</button>
-  <button class="btn" hx-post="/servers/{{ b.id }}/stop" hx-target="#controls" hx-swap="none">Power off</button>
-  <a class="btn" href="/servers/{{ b.id }}/resize">Resize</a>
-  <button class="btn" hx-post="/servers/{{ b.id }}/rebuild" hx-target="#controls" hx-swap="none"
-    hx-confirm="Rebuild {{ b.label }}? Everything on the disk is wiped and reinstalled fresh — same name, IP and URL.">Rebuild</button>
-  {% elif b.status == 'stopped' %}
-  <button class="btn go" hx-post="/servers/{{ b.id }}/start" hx-target="#controls" hx-swap="none">Boot</button>
-  <a class="btn" href="/servers/{{ b.id }}/resize">Resize</a>
-  <button class="btn" hx-post="/servers/{{ b.id }}/rebuild" hx-target="#controls" hx-swap="none"
-    hx-confirm="Rebuild {{ b.label }}? Everything on the disk is wiped and reinstalled fresh — same name, IP and URL.">Rebuild</button>
+  {{ ui.button("Open console", "primary", href="/servers/" ~ b.id ~ "/console", icon="square-terminal", extra='target="_blank" rel="noopener"') }}
+  {{ ui.button("Reboot", icon="rotate-cw", extra='hx-post="/servers/' ~ b.id ~ '/reboot" hx-target="#controls" hx-swap="none"') }}
+  {{ ui.button("Power off", icon="power-off", extra='hx-post="/servers/' ~ b.id ~ '/stop" hx-target="#controls" hx-swap="none"') }}
+  {% elif b.status == 'stopped' or b.status == 'sleeping' %}
+  {{ ui.button("Wake" if b.sleeping else "Power on", "primary", icon="power", extra='hx-post="/servers/' ~ b.id ~ '/start" hx-target="#controls" hx-swap="none"') }}
   {% elif b.busy %}
-  <button class="btn" disabled>Working…</button>
+  {{ ui.button(b.status_label, disabled=True, loading=True) }}
   {% endif %}
-  <button class="btn danger" style="margin-left:auto"
-    hx-post="/servers/{{ b.id }}/destroy" hx-confirm="Delete {{ b.label }}? The VM and its disk are erased for good."
-    hx-target="#controls" hx-swap="none" hx-on::after-request="location.href='/'">Delete</button>
 </div>
 {% if not full_page %}
 {# OOB fragments only for the 3s poll — on the full page these would render visible duplicates #}
-<span id="status-chip" hx-swap-oob="true" class="chip {{ b.tone }}"><span class="dot"></span>{{ b.status_label }}</span>
+<span id="status-chip" hx-swap-oob="true">{{ ui.status_badge(b.status, b.status_label) }}</span>
 {% with oob = true %}{% include "_players_chip.html" %}{% endwith %}
+{% with oob = true %}{% include "_sleep_banner.html" %}{% endwith %}
 {% endif %}

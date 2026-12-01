@@ -135,3 +135,74 @@ def test_addons_pane_before_provisioning(client, db, seeded):
     html = client.get(f"/servers/{i.id}").text
     assert "finishes provisioning" in html
     assert "git remote add warpyard" not in html
+
+
+# ---- the servers list (uplift 03): one line per server, a name filter, three starting points ----
+
+
+def test_list_row_is_table_content_with_name_over_hostname(client, db, seeded):
+    inst = Instance(
+        user_id=seeded["user"].id,
+        plan_id=seeded["plan"].id,
+        image_id=seeded["image"].id,
+        label="web1",
+        hostname="web1.warpyard.test",
+        status="running",
+        vmid=91000,
+    )
+    db.add(inst)
+    db.commit()
+    _login(client, db, seeded["user"])
+    html = client.get("/servers/cards").text
+    # each row is one <tr> carrying the hooks the filters and the power-action swaps use
+    row = html[html.index(f'<tr id="server-{inst.id}"') :]
+    row = row[: row.index("</tr>")]
+    assert 'data-name="web1"' in row and 'data-type="' in row and 'data-status="running"' in row
+    name_cell = row[row.index('class="wy-srv-name"') : row.index('data-label="Status"')]
+    assert f'href="/servers/{inst.id}"' in name_cell and "web1.warpyard.test" in name_cell
+    assert re.findall(r'data-label="([^"]+)"', row) == ["Name", "Status", "Size", "CPU", "SSH", "Created"]
+    assert html.count('<th scope="col"') == 7 and 'colspan="7"' in html
+    page = client.get("/").text
+    _no_duplicate_ids(page)
+    assert 'id="filter-name"' in page
+
+
+def test_empty_list_offers_three_starting_points(client, db, seeded):
+    _login(client, db, seeded["user"])
+    html = client.get("/").text
+    assert "No servers yet" in html and 'href="/welcome"' in html
+    assert re.findall(r'<a class="wy-start__item" href="([^"]+)"', html) == ["/new", "/new#images-app", "/sites"]
+    assert 'id="filter-name"' not in html  # nothing to filter yet
+    assert 'id="images-os"' in client.get("/new").text  # the anchors the starting points link to
+
+
+# ---- the summary panel (uplift 05): address, size and SSH before the tabs ----
+
+
+def test_summary_panel_shows_size_and_ssh_before_the_tabs(client, db, seeded):
+    i = Instance(
+        user_id=seeded["user"].id,
+        plan_id=seeded["big_plan"].id,
+        image_id=seeded["image"].id,
+        label="web1",
+        hostname="web1.warpyard.test",
+        status="running",
+        vmid=91000,
+    )
+    db.add(i)
+    db.flush()
+    db.add(EdgeMapping(instance_id=i.id, protocol="tcp", public_port=2207, target_port=22))
+    db.commit()
+    _login(client, db, seeded["user"])
+    html = client.get(f"/servers/{i.id}").text
+    _no_duplicate_ids(html)
+    panel = html[html.index('class="hero"') : html.index('role="tablist"')]
+    assert re.findall(r'<h2 class="wy-server__summary-label">([^<]+)</h2>', panel) == ["Hostname", "Size", "SSH"]
+    assert re.findall(r"<dt>([^<]+)</dt><dd>([^<]+)</dd>", panel) == [
+        ("vCPU", "4"),
+        ("Memory", "8 GB"),
+        ("Disk", "80 GB"),
+    ]
+    assert "ssh -p 2207 root@edge.warpyard.test" in panel and f'href="/servers/{i.id}/resize"' in panel
+    # "Created" is in the header line, no longer a headline number in Usage
+    assert '<span class="wy-stat__label">Created</span>' not in html and "created <time" in html

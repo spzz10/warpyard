@@ -1,5 +1,8 @@
-pytest==8.4.1
+pytest==8.4.2
 pytest-cov==6.2.1
 ruff==0.12.1
 bandit==1.8.5
 pip-audit==2.9.0
+
+# design audit tooling (design/tools): screenshot harness
+playwright==1.61.0

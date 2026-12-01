@@ -1,0 +1,11 @@
+{#- Setup guide, step 3: the "what next" list. Rendered on /welcome and, dismissible, on the
+    wizard-created server's page. `b` is the server dict on a server page, otherwise undefined. -#}
+{% import "components/ui.html" as ui with context -%}
+{% call ui.kv() %}
+{% call ui.kv_row("SSH") %}The command is on the server's <b>Overview</b> tab: <span class="wy-mono">ssh -p &lt;port&gt; {{ settings.SSH_LOGIN_USER }}@{{ edge_host or settings.EDGE_HOST }}</span>. It signs in with the SSH key on your account (<a href="/account#access">Account, Keys and API</a> to add one).{% endcall %}
+{% call ui.kv_row("Console") %}<b>Overview</b> tab, <b>Open console</b>. A root shell in the browser; no key needed.{% endcall %}
+{% call ui.kv_row("Hostname") %}At the top of the server page: <span class="wy-mono">https://{% if b %}{{ b.hostname }}{% else %}&lt;name&gt;.{{ base_domain or settings.BASE_DOMAIN }}{% endif %}</span> serves whatever the server runs on port 80. HTTPS is automatic.{% endcall %}
+{% call ui.kv_row("Power and delete") %}Power off, Reboot and the actions menu sit next to the server name. Delete wipes the disk and cannot be undone; take a snapshot first (Snapshots tab) if in doubt.{% endcall %}
+{% call ui.kv_row("Backups") %}Off by default. Turn on nightly off-host backups per server on its <b>Backups</b> tab.{% endcall %}
+{% call ui.kv_row("Handbook") %}<a href="/docs/platform">Platform handbook</a> covers the network, plans, snapshots and backups, and expectations. <a href="/docs">API reference</a> for scripts and AI clients.{% endcall %}
+{% endcall %}

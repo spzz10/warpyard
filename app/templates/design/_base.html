@@ -1,0 +1,73 @@
+{#-
+  Standalone frame for the design gallery and the mock pages (design/DESIGN-SYSTEM.md section 8).
+  Not a product page: no product chrome, no htmx. The mocks override `frame` and render inside the
+  provisional shell instead. Everything gallery-only is prefixed wy-g- and lives in the style block
+  below (tokens only) so nothing here leaks into wy.css. The product is dark only (no theme
+  switch), so the frame is too.
+-#}
+{% import "components/ui.html" as ui with context -%}
+<!doctype html>
+<html lang="en" data-wy-sprite="{{ asset('icons.svg') }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>{% block title %}Design system{% endblock %} - Warpyard</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="{{ asset('css/tokens.css') }}">
+<link rel="stylesheet" href="{{ asset('css/wy.css') }}">
+<script defer src="{{ asset('js/wy.js') }}"></script>
+<style>
+  .wy-g-bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: var(--wy-space-3); height: var(--wy-topbar); padding: 0 var(--wy-space-4); border-bottom: 1px solid var(--wy-border); background: var(--wy-surface); }
+  .wy-g-brand { display: inline-flex; border-radius: var(--wy-radius-sm); color: inherit; text-decoration: none; }
+  .wy-g-brand:focus-visible { outline: 2px solid var(--wy-focus); outline-offset: 2px; }
+  .wy-g-title { color: var(--wy-text-muted); font-size: var(--wy-text-sm); white-space: nowrap; }
+  .wy-g-links { display: flex; gap: var(--wy-space-1); }
+  .wy-g-links a { padding: var(--wy-space-1) var(--wy-space-2); border-radius: var(--wy-radius-md); color: var(--wy-text-muted); font-size: var(--wy-text-sm); font-weight: var(--wy-weight-medium); text-decoration: none; white-space: nowrap; }
+  .wy-g-links a:hover { background: var(--wy-surface-sunken); color: var(--wy-text); }
+  .wy-g-links a[aria-current="page"] { background: var(--wy-accent-subtle); color: var(--wy-accent); }
+  .wy-g-links a:focus-visible { outline: 2px solid var(--wy-focus); outline-offset: 2px; }
+  .wy-g-width { color: var(--wy-text-muted); font-size: var(--wy-text-xs); white-space: nowrap; }
+  .wy-g-main { max-width: var(--wy-content-max); margin: 0 auto; padding: var(--wy-space-6) var(--wy-space-4); }
+  @media (min-width: 640px) { .wy-g-main { padding: var(--wy-space-8) var(--wy-space-6); } }
+  @media (max-width: 639px) { .wy-g-links, .wy-g-title { display: none; } }
+</style>
+{% block head %}{% endblock %}
+</head>
+<body class="wy-root">
+{% block frame %}
+{%- set path = request.url.path %}
+<header class="wy-g-bar">
+<a class="wy-g-brand" href="/_design">{{ ui.logo() }}</a>
+<span class="wy-g-title">{{ self.title() }}</span>
+<nav class="wy-g-links" aria-label="Design pages">
+<a href="/_design"{% if path == "/_design" %} aria-current="page"{% endif %}>Gallery</a>
+<a href="/_design/mock/servers"{% if path == "/_design/mock/servers" %} aria-current="page"{% endif %}>Servers mock</a>
+<a href="/_design/mock/server"{% if path == "/_design/mock/server" %} aria-current="page"{% endif %}>Server mock</a>
+</nav>
+<span class="wy-spacer"></span>
+<output class="wy-g-width wy-mono" id="wy-g-width" aria-live="off" aria-label="Viewport width"></output>
+</header>
+<main class="wy-g-main" id="wy-g-main">
+{% block content %}{% endblock %}
+</main>
+{% endblock %}
+{{ ui.toast_region() }}
+<script nonce="{{ csp_nonce(request) }}">
+(function () {
+  // dev-page conveniences only: the viewport readout in the gallery bar and pressed-state
+  // switching for demo segmented controls (the product wires those to wycharts in Phase 3)
+  var out = document.getElementById('wy-g-width');
+  function width() { if (out) out.value = window.innerWidth + ' px'; }
+  window.addEventListener('resize', width);
+  width();
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('.wy-segmented > [aria-pressed]') : null;
+    if (!b) return;
+    Array.prototype.forEach.call(b.parentNode.children, function (s) { s.setAttribute('aria-pressed', s === b ? 'true' : 'false'); });
+  });
+})();
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

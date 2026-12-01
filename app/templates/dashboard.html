@@ -1,23 +1,76 @@
 {% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
 {% set nav = 'servers' %}
 {% block title %}Servers — Warpyard{% endblock %}
 {% block content %}
-<div class="pagehead">
-  <div>
-    <h1>Servers</h1>
-    <div class="sub">Each server you create gets a public address at <span class="mono">{{ base_domain }}</span>.</div>
-  </div>
-  <div class="tally" id="tally">{% include "_tally.html" %}</div>
+{% call ui.page_header("Servers", description="Each server gets a hostname under " ~ base_domain ~ ".", count=stats.total) %}{{ ui.button("Create server", "primary", icon="plus", href="/new") }}{% endcall %}
+<div class="wy-stack">
+{% call ui.card(extra='aria-label="Overview"') %}
+<div id="tally" class="wy-overview">{% include "_tally.html" %}</div>
+{% endcall %}
+{%- set tag_opts = [("", "Any tag")] %}
+{%- if platform_setting("feature_notes_tags") %}{% for s in servers %}{% for t in s.tags %}{% if (t, t) not in tag_opts %}{% set _ = tag_opts.append((t, t)) %}{% endif %}{% endfor %}{% endfor %}{% endif %}
+{% if servers %}
+<div class="wy-srv-filters">
+{{ ui.field("filter_name", "Search", type="search", id="filter-name", placeholder="Filter by name", autocomplete="off", extra='spellcheck="false" autocapitalize="none"') }}
+{{ ui.select("filter_type", "Type", [("", "All types"), ("server", "Servers"), ("container", "Containers"), ("app", "Apps"), ("game", "Game servers")], id="filter-type") }}
+{{ ui.select("filter_status", "Status", [("", "Any status"), ("running", "Running"), ("stopped", "Stopped"), ("sleeping", "Sleeping"), ("working", "Working"), ("error", "Error")], id="filter-status") }}
+{%- if tag_opts|length > 1 %}
+{{ ui.select("filter_tag", "Tag", tag_opts, id="filter-tag") }}
+{%- endif %}
 </div>
-
-<div class="toolbar">
-  <div class="spacer"></div>
-  <a class="btn primary" href="/new">Create server</a>
-</div>
-
+{% endif %}
 <!-- live-updating list: morph-swap keeps unchanged rows steady (no flicker) -->
-<div id="server-list" hx-ext="morph" hx-get="/servers/cards" hx-trigger="every 3s [document.visibilityState=='visible']"
+<div id="server-list" class="wy-srv-list" hx-ext="morph" hx-get="/servers/cards" hx-trigger="every 3s" data-wy-poll
      hx-swap="morph:innerHTML" hx-target="this">
   {% include "_cards.html" %}
 </div>
+</div>
+{#- One shared type-the-name dialog serves every row's Delete item. wy.js fills in the name and the
+    form action from the opener; the script below points the form's hx-post at the same route and
+    its hx-target at the row, so the swap is the one the old inline button did. -#}
+{%- set first = servers[0].id if servers else 0 -%}
+{%- set delete_form -%}hx-post="/servers/{{ first }}/destroy" hx-target="#server-{{ first }}" hx-swap="outerHTML" data-wy-close-on-done{%- endset %}
+{{ ui.confirm_dialog("wy-delete", "Delete server", "The server and its disk are erased for good. This cannot be undone.", "/servers/" ~ first ~ "/destroy", confirm_label="Delete server", type_name=(servers[0].label if servers else "server"), form_extra=delete_form) }}
+<script nonce="{{ csp_nonce(request) }}">
+(function () {
+  var list = document.getElementById('server-list');
+  var type = document.getElementById('filter-type'), status = document.getElementById('filter-status');
+  var name = document.getElementById('filter-name'), tag = document.getElementById('filter-tag');
+  // client-side filters: rows carry data-type, data-status and data-name; applied again after
+  // every swap because the morph resets [hidden] on the rows it touches
+  function apply() {
+    var rows = list.querySelectorAll('tr[data-type]'), shown = 0, q = name ? name.value.trim().toLowerCase() : '';
+    rows.forEach(function (r) {
+      var ok = (!type.value || r.dataset.type === type.value) && (!status.value || r.dataset.status === status.value) &&
+        (!q || (r.dataset.name || '').toLowerCase().indexOf(q) !== -1) &&
+        (!tag || !tag.value || (' ' + (r.dataset.tags || '') + ' ').indexOf(' ' + tag.value + ' ') !== -1);
+      r.hidden = !ok;
+      if (ok) shown++;
+    });
+    var none = list.querySelector('[data-wy-nomatch]');
+    if (none) none.hidden = shown > 0 || !rows.length;
+  }
+  if (type && status) {
+    type.addEventListener('change', apply);
+    status.addEventListener('change', apply);
+    if (name) name.addEventListener('input', apply);
+    if (tag) tag.addEventListener('change', apply);
+    list.addEventListener('htmx:afterSwap', apply);
+  }
+  // the poll skips a tick while a row menu is open: the morph would snap the menu shut
+  list.addEventListener('htmx:beforeRequest', function (e) {
+    if (e.detail.elt === list && list.querySelector('.wy-menu.is-open')) e.preventDefault();
+  });
+  // Delete: the shared dialog's form posts to the row's route and swaps that row
+  document.addEventListener('click', function (e) {
+    var opener = e.target.closest ? e.target.closest('[data-wy-open="wy-delete"]') : null;
+    var form = document.querySelector('#wy-delete form');
+    if (!opener || !form || !window.htmx) return;
+    form.setAttribute('hx-post', opener.getAttribute('data-wy-action'));
+    form.setAttribute('hx-target', '#' + opener.closest('tr').id);
+    htmx.process(form);
+  });
+})();
+</script>
 {% endblock %}

@@ -1,26 +1,49 @@
-<div class="srv" id="server-{{ b.id }}">
-  <div class="srv-idy">
-    <a class="srv-name" href="/servers/{{ b.id }}">{{ b.label }}</a>
-    <a class="srv-host" href="{% if b.running %}https://{{ b.hostname }}{% else %}/servers/{{ b.id }}{% endif %}" {% if b.running %}target="_blank" rel="noopener"{% endif %}>{{ b.hostname }}</a>
-  </div>
-  <div class="srv-specs">{{ b.plan }} · {{ b.image }}</div>
-  {% if b.connect and b.connect.players %}
-  <span class="chip {{ 'go' if b.connect.players.online else 'idle' }}" style="flex:none" title="Players online right now">
-    <span class="dot"></span>{{ b.connect.players.online }}/{{ b.connect.players.max }}</span>
-  {% endif %}
-  <span class="srv-status chip {{ b.tone }}"><span class="dot"></span>{{ b.status_label }}</span>
-  <div class="srv-acts">
-    {% if b.running %}
-    <a class="btn go" href="/servers/{{ b.id }}/console" target="_blank" rel="noopener">Console</a>
-    <button class="btn" hx-post="/servers/{{ b.id }}/reboot" hx-target="#server-{{ b.id }}" hx-swap="outerHTML">Reboot</button>
-    <button class="btn" hx-post="/servers/{{ b.id }}/stop" hx-target="#server-{{ b.id }}" hx-swap="outerHTML">Power off</button>
-    {% elif b.status == 'stopped' %}
-    <button class="btn go" hx-post="/servers/{{ b.id }}/start" hx-target="#server-{{ b.id }}" hx-swap="outerHTML">Boot</button>
-    {% elif b.busy %}
-    <button class="btn" disabled>Working…</button>
-    {% endif %}
-    <button class="btn danger"
-      hx-post="/servers/{{ b.id }}/destroy" hx-target="#server-{{ b.id }}" hx-swap="outerHTML"
-      hx-confirm="Delete {{ b.label }}? The server and its disk are erased for good.">Delete</button>
-  </div>
-</div>
+{#- One row of the servers table: included per server by _cards.html and returned on its own by
+    every power action for the hx-swap="outerHTML" of #server-<id>. The output starts with the
+    <tr> so htmx parses it as table content, and carries no out-of-band pieces (the 3 s poll
+    returns those in _grid_live.html). The Delete item opens the page's shared type-the-name
+    dialog with this row's name and route (dashboard.html). -#}
+{% import "components/ui.html" as ui with context -%}
+{%- macro ago(dt) -%}
+{%- set s = (now() - dt).total_seconds()|int -%}
+{%- if s < 60 %}just now
+{%- elif s < 3600 %}{{ s // 60 }} minute{{ '' if s // 60 == 1 else 's' }} ago
+{%- elif s < 86400 %}{{ s // 3600 }} hour{{ '' if s // 3600 == 1 else 's' }} ago
+{%- elif s < 2592000 %}{{ s // 86400 }} day{{ '' if s // 86400 == 1 else 's' }} ago
+{%- elif s < 31536000 %}{{ s // 2592000 }} month{{ '' if s // 2592000 == 1 else 's' }} ago
+{%- else %}{{ s // 31536000 }} year{{ '' if s // 31536000 == 1 else 's' }} ago{% endif -%}
+{%- endmacro -%}
+{%- set kind = b.type if b.type is defined else ('container' if b.virt == 'lxc' else 'server') -%}
+{%- set type_label = {"server": "Server", "container": "Container", "app": "App", "game": "Game server"}.get(kind, kind|capitalize) -%}
+{%- set route = "/servers/" ~ b.id -%}
+{%- set row_swap = 'hx-target="#server-' ~ b.id ~ '" hx-swap="outerHTML"' -%}
+<tr id="server-{{ b.id }}" data-type="{{ kind }}" data-status="{{ 'working' if b.busy else b.status }}" data-name="{{ b.label }}"{% if b.tags %} data-tags="{{ b.tags|join(' ') }}"{% endif %}>
+{#- a sleeping server's hostname is live too: opening it is what wakes it #}
+{%- set kind_icon = {"server": "server", "container": "container", "app": "box", "game": "gamepad-2"}.get(kind, "server") %}
+{%- set spark = stats.sparks.get(b.id) if (stats is defined and stats.sparks is defined) else none %}
+<td data-label="Name" class="wy-srv-name"><div class="wy-srv-name__wrap"><span class="wy-kind" title="{{ type_label }}">{{ ui.icon(kind_icon, 16) }}<span class="wy-visually-hidden">{{ type_label }}</span></span><a class="wy-srv-name__label" href="{{ route }}">{{ b.label }}{% if b.protected %} {{ ui.icon("lock", 12, cls="wy-srv-name__lock") }}<span class="wy-visually-hidden">(locked against delete)</span>{% endif %}</a><span class="wy-row wy-srv-name__host">{% if b.running or b.sleeping %}<a class="wy-mono" href="https://{{ b.hostname }}" target="_blank" rel="noopener">{{ b.hostname }}</a>{% else %}<span class="wy-mono">{{ b.hostname }}</span>{% endif %}{{ ui.icon_button("copy", "Copy hostname " ~ b.hostname, size="sm", extra='data-wy-copy data-copy="' ~ b.hostname ~ '"') }}</span>{% if b.tags and platform_setting("feature_notes_tags") %}<span class="wy-srv-tags">{% for t in b.tags %}<span class="wy-tag">{{ t }}</span>{% endfor %}</span>{% endif %}</div></td>
+<td data-label="Status"><span class="wy-row">{{ ui.status_badge(b.status, b.status_label) }}{% if b.connect and b.connect.players %}{{ ui.badge(b.connect.players.online ~ " / " ~ b.connect.players.max ~ " playing", "success" if b.connect.players.online else "neutral", icon="users") }}{% endif %}</span></td>
+<td data-label="Size" class="wy-srv-size"><span class="wy-srv-size__plan">{{ b.plan_name }}</span><span class="wy-srv-size__image">{{ b.image_name }}</span></td>
+<td data-label="CPU" class="wy-srv-cpu">{% if spark %}<span class="wy-spark" title="CPU over the last few hours"><svg class="wy-spark__line" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polygon class="wy-spark__area" points="0,24 {{ spark.points }} 100,24"/><polyline points="{{ spark.points }}" fill="none" vector-effect="non-scaling-stroke"/></svg><span class="wy-spark__now wy-mono">{{ spark.last }}%</span></span>{% else %}<span class="wy-muted">—</span>{% endif %}</td>
+<td data-label="SSH">{% if b.ssh_port %}<span class="wy-row"><span class="wy-mono">{{ b.ssh_port }}</span>{{ ui.icon_button("copy", "Copy SSH command for " ~ b.label, size="sm", extra='data-wy-copy data-copy="ssh -p ' ~ b.ssh_port ~ ' ' ~ settings.SSH_LOGIN_USER ~ '@' ~ settings.EDGE_HOST ~ '"') }}</span>{% else %}<span class="wy-muted">Pending</span>{% endif %}</td>
+<td data-label="Created" class="wy-srv-created">{% if b.created_at %}<time datetime="{{ b.created_at.isoformat() }}" title="{{ b.created_at.strftime('%Y-%m-%d %H:%M UTC') }}">{{ ago(b.created_at) }}</time>{% else %}<span class="wy-muted">Unknown</span>{% endif %}</td>
+<td class="wy-table__actions">
+{%- call ui.menu(label="Actions for " ~ b.label) %}
+{%- if b.running %}
+{{ ui.menu_item("Open console", href=route ~ "/console", icon="square-terminal", extra='target="_blank" rel="noopener"') }}
+{{ ui.menu_item("Reboot", icon="rotate-cw", extra='hx-post="' ~ route ~ '/reboot" ' ~ row_swap) }}
+{{ ui.menu_item("Power off", icon="power-off", extra='hx-post="' ~ route ~ '/stop" ' ~ row_swap) }}
+{%- elif b.status == 'stopped' or b.status == 'sleeping' %}
+{{ ui.menu_item('Wake' if b.sleeping else 'Power on', icon="power", extra='hx-post="' ~ route ~ '/start" ' ~ row_swap) }}
+{%- elif b.busy %}
+{{ ui.menu_item("Working", icon="loader-circle", extra="disabled") }}
+{%- endif %}
+{{ ui.menu_sep() }}
+{%- if b.protected %}
+{{ ui.menu_item("Delete (locked)", icon="lock", extra='disabled title="Delete protection is on. Unlock it on the server\'s page."') }}
+{%- else %}
+{{ ui.menu_form_item("Delete", route ~ "/destroy", icon="trash-2", danger=True, confirm_dialog="wy-delete", extra='data-wy-name="' ~ b.label ~ '"') }}
+{%- endif %}
+{%- endcall %}
+</td>
+</tr>

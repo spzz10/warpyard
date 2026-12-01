@@ -1,11 +1,10 @@
 #cloud-config
-# Warpyard tenant-side TLS (the TLS_SNIPPET in app/config.py): each web VM terminates its
-# own HTTPS with its own Let's Encrypt cert (via TLS-ALPN-01 over the edge's SNI
-# passthrough) and reverse-proxies to the app on :80. The edge only ever sees ciphertext.
-#
-# INSTALL: replace example.com below with your BASE_DOMAIN, then copy this file to a
-# snippet-enabled storage on the Proxmox node, e.g. /var/lib/vz/snippets/wy-tls.yml
-# (matching TLS_SNIPPET=vendor=local:snippets/wy-tls.yml).
+# Warpyard tenant-side TLS: each web VM terminates its own HTTPS with its own Let's Encrypt
+# cert (via TLS-ALPN-01 over the edge's SNI passthrough) and reverse-proxies to the app on
+# :80. The edge only ever sees ciphertext. Generic: derives its hostname at boot.
+# The script written here knows only the server's own name, so HTTPS works even if the control
+# plane is unreachable at first boot; the `domains` add-on run at the end replaces it with the
+# one that also serves the server's custom domains (single source: deploy/addons/setup.sh).
 write_files:
   - path: /etc/caddy/Caddyfile
     content: |
@@ -39,3 +38,4 @@ runcmd:
   - [ bash, -c, "curl -fsSL -o /usr/local/bin/caddy 'https://caddyserver.com/api/download?os=linux&arch=amd64' && chmod +x /usr/local/bin/caddy" ]
   - [ systemctl, daemon-reload ]
   - [ systemctl, enable, --now, wy-caddy.service ]
+  - [ bash, -c, "curl -fsSL --retry 5 --retry-delay 5 https://app.example.com/setup.sh | bash -s domains || true" ]

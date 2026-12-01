@@ -1,8 +1,31 @@
 # Warpyard web-2404 image: serve the pushed site on :80 (the edge terminates TLS and
-# reverse-proxies here). /var/www/site is a symlink the deploy hook flips atomically.
+# reverse-proxies here; passthrough servers add wy-caddy on :443 in front of this).
+# /var/www/site is a symlink the deploy hook flips atomically.
+#
+# Branch previews: a Host of the form <slug>--<anything> serves /var/www/previews/<slug>
+# instead. Only the edge routes preview hostnames here, and slugs never contain '--'
+# (the hook collapses repeats), so the greedy capture below always lands on the slug —
+# an unknown slug falls through to file_server's 404 (which is also what tells the
+# edge's cert authorizer the preview doesn't exist).
+#
+# Compose deploys (v3): when the pushed tree has a compose file, the hook writes
+# /etc/caddy/site.d/app.caddy — a `handle` that reverse-proxies non-preview Hosts to the
+# app's published port — and reloads. No snippet = the static file_server below.
 :80 {
-	root * /var/www/site
 	encode gzip
-	try_files {path} {path}/ /index.html
-	file_server
+	@preview header_regexp slug Host ^([a-z0-9-]+)--
+	handle @preview {
+		# the authorizer requires this header before approving a preview cert — it proves
+		# the response came from this preview block, not some app that 200s every Host
+		header X-Wy-Preview 1
+		root * /var/www/previews/{re.slug.1}
+		try_files {path} {path}/ /index.html
+		file_server
+	}
+	import /etc/caddy/site.d/*.caddy
+	handle {
+		root * /var/www/site
+		try_files {path} {path}/ /index.html
+		file_server
+	}
 }

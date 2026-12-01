@@ -1,0 +1,10 @@
+{#- Auto-sleep notice under the power controls: rendered on the server page and refreshed out of
+    band by the 3 s controls poll (oob=true), so it appears and clears as the server sleeps and
+    wakes. The slot renders empty while the server is awake (servers.css hides an empty slot). -#}
+{% import "components/ui.html" as ui with context -%}
+<div id="sleep-banner" {% if oob %}hx-swap-oob="true" {% endif %}class="wy-sleep-banner">
+{%- if b.sleeping or b.waking -%}
+{%- set wake -%}{% if b.sleeping %}{{ ui.button("Wake now", "primary", size="sm", icon="power", extra='hx-post="/servers/' ~ b.id ~ '/start" hx-target="#controls" hx-swap="none"') }}{% endif %}{%- endset -%}
+{% call ui.notice(tone="info", icon="moon", extra='role="status"', actions_html=wake) %}{% if b.waking %}<b>Waking up</b>. Back in about a minute.{% else %}<b>Sleeping</b>{% if b.slept_at %} since {{ b.slept_at.strftime('%b %-d, %H:%M') }} UTC{% endif %}. It wakes on the first visit to <a href="https://{{ b.hostname }}" target="_blank" rel="noopener">{{ b.hostname }}</a>.{% endif %}{% endcall %}
+{%- endif -%}
+</div>

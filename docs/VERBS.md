@@ -1,6 +1,6 @@
 # Instance lifecycle — verbs, states, jobs
 
-Enumerated **before** the state machine was coded: retrofitting verbs (especially
+Enumerated **before** P2 coding per council review: retrofitting verbs (especially
 resize) into a create/destroy-only state machine is painful. Every verb below gets a
 job type and a state path on day one, even if the handler is a stub.
 
@@ -16,6 +16,7 @@ job type and a state path on day one, even if the handler is a stub.
 | `rebuilding` | disk wiped, re-imaged from template (returns to `running`) |
 | `resizing` | plan change in flight (stop → set cores/mem/disk-grow → start) |
 | `suspended` | admin/billing hold — powered off, disk kept, user actions blocked |
+| `sleeping` | auto-sleep powered it off (idle for `autosleep_days`); the edge wakes it on the first web visit. Distinct from `stopped` so a user-stopped server never wakes by itself. See `docs/AUTOSLEEP.md` |
 | `destroying` / `destroyed` | teardown in flight / terminal. IP + vmid released, row kept for audit |
 | `error` | a job exhausted retries — human/reconciler attention. Allowed exits: retry verb, destroy |
 
@@ -32,7 +33,9 @@ job type and a state path on day one, even if the handler is a stub.
 | destroy | `instance.destroy` | any non-terminal | `destroying` | `destroyed` |
 | suspend | `instance.suspend` | `running`, `stopped` | — | `suspended` (admin/billing only) |
 | unsuspend | `instance.unsuspend` | `suspended` | — | `stopped` |
-| snapshot | `instance.snapshot` | `running`, `stopped` | (no state change) | — (PBS-backed) |
+| snapshot | `instance.snapshot` | `running`, `stopped` | (no state change) | — (P5, PBS-backed) |
+| sleep (auto) | `instance.sleep` | `running` | `stopping` | `sleeping` (scheduled only — never a user verb) |
+| wake (visit) | `instance.wake` | `sleeping` | `starting` → `booting` | `running` (readiness-gated; a user `start` from `sleeping` also works) |
 
 Disk-grow is part of `instance.resize` (grow-only; shrink is never offered).
 
@@ -46,7 +49,7 @@ Disk-grow is part of `instance.resize` (grow-only; shrink is never offered).
 - Failure states are explicit: `provision-timeout`, `rebuild-failed`, and
   `orphaned-in-proxmox` (reconciler finding) all land in `error`, never limbo.
 
-## Reconciler policy
+## Reconciler policy (council-mandated)
 
 - **Auto-repair (safe):** DB says `running`, Proxmox says stopped (or vice versa) with
   no in-flight job → fix DB status + audit event.

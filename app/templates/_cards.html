@@ -1,11 +1,37 @@
-{% if servers %}
-<div class="list">
-  {% for b in servers %}{% include "_card.html" %}{% endfor %}
+{#- The servers list body: the table card, or the empty state. Rendered inside #server-list on
+    the dashboard and returned whole by the 3 s poll (_grid_live.html), so the morph target's
+    content always starts with an element, never a bare <tr>. The filter script on the dashboard
+    hides rows through [hidden] and reveals the no-match row when every row is filtered out.
+    One line per server: the name over its hostname, the size over its image. -#}
+{% import "components/ui.html" as ui with context -%}
+{% if servers -%}
+{% call ui.card(flush=True) %}
+{% call ui.table([
+  {"label": "Name", "key": "name"},
+  {"label": "Status", "key": "status"},
+  {"label": "Size", "key": "size"},
+  {"label": "CPU", "key": "cpu"},
+  {"label": "SSH", "key": "ssh"},
+  {"label": "Created", "key": "created"},
+  {"label": "Actions", "key": "actions", "actions": True}
+], caption="Servers in this account") %}
+{%- for b in servers %}
+{% include "_card.html" %}
+{%- endfor %}
+<tr class="wy-table__empty" data-wy-nomatch hidden><td colspan="7">{{ ui.empty("No servers match these filters.", icon="list-filter") }}</td></tr>
+{%- endcall %}
+{% endcall %}
+{%- else -%}
+{% call ui.card(flush=True) %}
+<div class="wy-start">
+<h2 class="wy-start__title">No servers yet</h2>
+<p class="wy-start__lede">Pick a starting point. A server is ready about a minute after you create it.</p>
+<div class="wy-start__grid">
+<a class="wy-start__item" href="/new">{{ ui.icon("server", 20) }}<span class="wy-start__name">A Linux server</span><span class="wy-start__meta">Ubuntu, Debian and more, or a lightweight container. SSH and a browser console included.</span></a>
+<a class="wy-start__item" href="/new#images-app">{{ ui.icon("box", 20) }}<span class="wy-start__name">An app or a game server</span><span class="wy-start__meta">Installed with the server and reachable at its own hostname.</span></a>
+<a class="wy-start__item" href="/sites">{{ ui.icon("globe", 20) }}<span class="wy-start__name">A static site</span><span class="wy-start__meta">Upload a folder and it is live with HTTPS. No server needed.</span></a>
 </div>
-{% else %}
-<div class="empty">
-  <div class="big">No servers yet.</div>
-  <div>Create your first one — it'll be running in about a minute.</div>
-  <div class="btn-row" style="justify-content:center"><a class="btn primary" href="/new">Create server</a></div>
+<p class="wy-help">First time here? The <a href="/welcome">setup guide</a> adds your SSH key first.</p>
 </div>
-{% endif %}
+{% endcall %}
+{%- endif %}

@@ -1,0 +1,18 @@
+# Warpyard OS image catalog — single source of truth for deploy/os-image/{build-all,catalog}.sh
+# slug|vmid|name|distro|version|blurb|uefi|url
+# vmid: NEVER reuse — an image update gets a NEW vmid (linked clones pin the old template).
+# The original hand-built rows (ubuntu-24.04 → 9012, debian-12 → 9013) also live in seed_dev.py; they are
+# listed here so refresh.sh covers them (build-all.sh skips existing vmids, so nothing rebuilds by accident).
+# 9012/9013 are never retired by refresh.sh (other build scripts derive from that base).
+ubuntu-24.04|9012|Ubuntu 24.04 LTS|ubuntu|24.04|Noble — the current LTS, supported to 2029||https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+debian-12|9013|Debian 12|debian|12|Bookworm — Debian oldstable, supported to 2028||https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2
+ubuntu-22.04|9040|Ubuntu 22.04 LTS|ubuntu|22.04|Jammy — the previous LTS, supported to 2027||https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img
+ubuntu-26.04|9041|Ubuntu 26.04 LTS|ubuntu|26.04|Resolute — the newest LTS||https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img
+debian-13|9042|Debian 13|debian|13|Trixie — current Debian stable||https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
+fedora-44|9043|Fedora 44|fedora|44|Fresh packages, 13-month release cycle||https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2
+almalinux-10|9044|AlmaLinux 10|almalinux|10|RHEL 10 compatible, supported to 2035||https://repo.almalinux.org/almalinux/10/cloud/x86_64/images/AlmaLinux-10-GenericCloud-latest.x86_64.qcow2
+rocky-10|9045|Rocky Linux 10|rocky|10|RHEL 10 compatible, supported to 2035||https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base.latest.x86_64.qcow2
+centos-stream-10|9046|CentOS Stream 10|centos|10-stream|Upstream of RHEL 10 — rolling-ish||https://cloud.centos.org/centos/10-stream/x86_64/images/CentOS-Stream-GenericCloud-x86_64-10-latest.x86_64.qcow2
+arch|9047|Arch Linux|arch|rolling|Rolling release — pacman -Syu often||https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2
+alpine-3.24|9048|Alpine 3.24|alpine|3.24|Tiny, musl/busybox, boots in seconds||https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/cloud/generic_alpine-3.24.1-x86_64-bios-cloudinit-r0.qcow2
+opensuse-leap-16|9049|openSUSE Leap 16|opensuse|16.0|SUSE-family stable, zypper + YaST-less||https://download.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-Minimal-VM.x86_64-Cloud.qcow2

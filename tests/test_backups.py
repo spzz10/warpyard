@@ -14,6 +14,7 @@ def _running(db, seeded, **kw):
         image_id=seeded["image"].id,
         label="s",
         vmid=90001,
+        created_at=datetime(2026, 7, 1, tzinfo=UTC),
         **kw,
     )
     i.status = "running"
@@ -87,6 +88,21 @@ def test_restore_enqueues_own_volid(db, seeded, monkeypatch):
     assert out["status"] == "accepted"
     job = db.scalar(select(Job).where(Job.type == "instance.restore_backup"))
     assert job is not None and job.payload["volid"] == FakePx.volids[0]
+
+
+def test_previous_tenant_backup_hidden_and_unrestorable(db, seeded, monkeypatch):
+    import app.proxmox as proxmox
+
+    monkeypatch.setattr(proxmox, "ProxmoxClient", FakePx)
+    inst = _running(db, seeded)
+    inst.created_at = datetime(2026, 8, 1, tzinfo=UTC)  # vmid reused after the 07-12 backup
+    db.commit()
+    assert service.list_backups(db, seeded["user"], inst.id) == []
+    try:
+        service.restore_backup(db, seeded["user"], inst.id, FakePx.volids[0])
+        raise AssertionError("expected ServiceError")
+    except service.ServiceError as e:
+        assert e.status == 404
 
 
 def test_scheduler_enqueues_due_only(db, seeded, monkeypatch):

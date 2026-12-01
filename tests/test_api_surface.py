@@ -1,5 +1,5 @@
 """The service layer behind the newer REST/MCP surface: snapshots, restart schedule,
-share board, monitoring, metrics and the private-network toggle — plus the REST routes."""
+monitoring, metrics and the private-network toggle — plus the REST routes."""
 
 import pytest
 from sqlalchemy import select
@@ -35,14 +35,14 @@ class FakePx:
     def __init__(self, role="config"):
         self.role = role
 
-    def list_snapshots(self, vmid):
+    def list_snapshots(self, vmid, vt="qemu"):
         return list(self.snaps)
 
-    def snapshot(self, vmid, name, description=""):
+    def snapshot(self, vmid, name, description="", vt="qemu"):
         self.taken.append((vmid, name))
         return "UPID"
 
-    def delete_snapshot(self, vmid, name):
+    def delete_snapshot(self, vmid, name, vt="qemu"):
         self.deleted.append((vmid, name))
         return "UPID"
 
@@ -58,7 +58,7 @@ def px(monkeypatch):
 def test_snapshot_list_and_create(db, seeded, px):
     inst = _running(db, seeded)
     snaps = service.list_snapshots(db, seeded["user"], inst.id)
-    assert snaps == [{"name": "snapbefore-mods", "description": "via Warpyard"}]  # 'current' hidden
+    assert snaps == [{"name": "snapbefore-mods", "description": "via Warpyard", "auto": False}]  # 'current' hidden
     out = service.create_snapshot(db, seeded["user"], inst.id, "Before Mods!")
     assert out["snapshot"].startswith("snap") and "!" not in out["snapshot"]
     assert px.taken == [(90001, out["snapshot"])]
@@ -107,14 +107,6 @@ def test_restart_schedule_defaults_and_validates(db, seeded):
     assert inst.restart_enabled is False and inst.restart_at == "04:30"  # time kept for re-enable
 
 
-def test_share_toggle_and_note_cap(db, seeded):
-    inst = _running(db, seeded)
-    out = service.set_share(db, seeded["user"], inst.id, True, "x" * 200)
-    assert out["shared"]["enabled"] is True and len(out["shared"]["note"]) == 140
-    service.set_share(db, seeded["user"], inst.id, False, "")
-    assert inst.shared is False and inst.shared_note is None
-
-
 # ── monitoring ──
 def test_enable_monitoring_requires_key_or_partner(db, seeded):
     inst = _running(db, seeded)
@@ -158,7 +150,7 @@ def test_monitoring_data_guards(db, seeded, monkeypatch):
 def test_server_metrics(db, seeded, monkeypatch):
     inst = _running(db, seeded)
 
-    def fake_series(vmid, tf):
+    def fake_series(vmid, tf, virt="qemu"):
         if tf not in ("hour", "day", "week"):  # mirror the real validation
             raise ValueError("timeframe must be one of hour, day, week")
         return {"timeframe": tf, "points": [], "now": None}
@@ -183,10 +175,9 @@ def test_set_private_network_syncs_firewalls(db, seeded, monkeypatch):
 
 # ── the new fields on existing payloads ──
 def test_server_json_settings_fields(db, seeded):
-    inst = _running(db, seeded, restart_enabled=True, restart_at="05:00", shared=True, shared_note="hi")
+    inst = _running(db, seeded, restart_enabled=True, restart_at="05:00")
     j = service.server_json(inst)
     assert j["nightly_restart"] == {"enabled": True, "at": "05:00"}
-    assert j["shared"] == {"enabled": True, "note": "hi"}
     assert j["monitoring"] is False
     assert j["tls_passthrough"] is False and j["encrypted"] is False
 
@@ -214,8 +205,31 @@ def test_rest_snapshots_and_settings(client, db, seeded, px, api_hdr):
     assert r.status_code == 201
     r = client.put(f"/api/v1/servers/{inst.id}/restart-schedule", json={"enabled": True}, headers=api_hdr)
     assert r.status_code == 200 and r.json()["nightly_restart"]["at"] == "09:00"
-    r = client.put(f"/api/v1/servers/{inst.id}/share", json={"enabled": True, "note": "demo"}, headers=api_hdr)
-    assert r.status_code == 200 and r.json()["shared"]["enabled"] is True
     r = client.get(f"/api/v1/servers/{inst.id}/monitoring", headers=api_hdr)
     assert r.status_code == 404  # not monitored yet — clean error, not a 500
     assert client.get("/api/v1/servers/999/snapshots", headers=api_hdr).status_code == 404
+
+
+def test_rest_ports_take_an_exact_public_port(client, db, seeded, api_hdr):
+    """docs/NETWORK.md "Choosing the public port": the API passes public_port through."""
+    from tests.test_ports import _instance
+
+    inst = _instance(db, seeded, label="sf", ip="10.66.0.170")
+    r = client.post(
+        f"/api/v1/servers/{inst.id}/ports",
+        json={"protocol": "udp", "port": 40020, "public_port": 40020},
+        headers=api_hdr,
+    )
+    assert r.status_code == 201 and r.json()["public_port"] == 40020
+    r = client.post(
+        f"/api/v1/servers/{inst.id}/ports",
+        json={"protocol": "tcp", "port": 40020, "public_port": 40020},
+        headers=api_hdr,
+    )
+    assert r.status_code == 201 and r.json()["public_port"] == 40020
+    r = client.post(
+        f"/api/v1/servers/{inst.id}/ports",
+        json={"protocol": "tcp", "port": 7000, "public_port": 40020},
+        headers=api_hdr,
+    )
+    assert r.status_code == 409

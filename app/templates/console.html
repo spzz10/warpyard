@@ -1,36 +1,50 @@
+{% import "components/ui.html" as ui with context -%}
+{#- Browser console (noVNC): a standalone document on the design system, outside base.html so
+    the screen can fill the viewport. The 48 px bar carries the breadcrumb trail, the hostname
+    and the SSH command with copy buttons, and the connection state as a badge (#st). #screen
+    stays a sized block container: RFB appends its own viewport and canvas inside it. -#}
+{%- set ssh_parts = ssh.rsplit(':', 1) if ssh and ':' in ssh else none %}
 <!doctype html>
-<html lang="en">
+<html lang="en" data-wy-sprite="{{ asset('icons.svg') }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ label }} — console — Warpyard</title>
+<meta name="color-scheme" content="dark">
+<title>{{ label }} console — Warpyard</title>
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-<style>
-  :root{--water:#0b1524;--hull:#15243b;--ink:#e9eef6;--fog:#8296b3;--line:#25384f;--warp:#38d6c4;--bad:#ff6b6b}
-  *{box-sizing:border-box} html,body{margin:0;height:100%}
-  body{background:var(--water);color:var(--ink);font-family:"Space Grotesk",system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
-  header{display:flex;align-items:center;gap:1rem;padding:.7rem 1.1rem;border-bottom:1px solid var(--line);background:var(--hull)}
-  header .t{font-weight:600} header .m{font-family:"IBM Plex Mono",monospace;font-size:.78rem;color:var(--fog)}
-  header .status{margin-left:auto;font-family:"IBM Plex Mono",monospace;font-size:.76rem;color:var(--fog)}
-  header .status.on{color:var(--warp)} header .status.off{color:var(--bad)}
-  #screen{flex:1;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center}
-  .hint{color:var(--fog);font-family:"IBM Plex Mono",monospace;font-size:.82rem}
-  a.back{color:var(--warp);text-decoration:none;font-size:.85rem}
-</style>
+<link rel="stylesheet" href="{{ asset('css/tokens.css') }}">
+<link rel="stylesheet" href="{{ asset('css/wy.css') }}">
+<link rel="stylesheet" href="{{ asset('css/pages/server.css') }}">
+<script defer src="{{ asset('js/wy.js') }}"></script>
+    <script defer src="{{ asset('js/umami.js') }}" data-host-url="https://analytics.example.com" data-website-id="4f92ed84-897d-4b56-88e6-ac360768e00d"></script>
 </head>
-<body>
-<header>
-  <span class="t">{{ label }}</span>
-  <span class="m">console</span>
-  <a class="back" href="/servers/{{ instance_id }}">← back to server</a>
-  <span class="status" id="st">connecting…</span>
+<body class="wy-root wy-console">
+<header class="wy-console__bar">
+{{ ui.breadcrumbs([("Servers", "/"), (label, "/servers/" ~ instance_id), ("Console", None)]) }}
+<div class="wy-console__meta">
+{{ ui.command(hostname) }}
+{% if ssh_parts %}{{ ui.command("ssh -p " ~ ssh_parts[1] ~ " " ~ settings.SSH_LOGIN_USER ~ "@" ~ ssh_parts[0]) }}{% endif %}
+</div>
+<span class="wy-badge wy-badge--info" id="st" role="status"><span class="wy-badge__dot wy-badge__dot--pulse"></span><span id="st-text">Connecting</span></span>
 </header>
-<div id="screen"><span class="hint" id="hint">Opening a console…</span></div>
+<div class="wy-console__screen" id="screen"></div>
 
-<script type="module">
-  const st = document.getElementById('st'), hint = document.getElementById('hint');
-  const fail = (msg) => { st.textContent = 'failed'; st.className = 'status off'; if (hint) hint.textContent = msg; };
-  // surface any load/runtime error instead of hanging on "Opening a console…"
+<script type="module" nonce="{{ csp_nonce(request) }}">
+  const st = document.getElementById('st'), stText = document.getElementById('st-text'), screen = document.getElementById('screen');
+  const TONE = { info: 'wy-badge wy-badge--info', success: 'wy-badge wy-badge--success', neutral: 'wy-badge wy-badge--neutral', danger: 'wy-badge wy-badge--danger' };
+  const state = (tone, text) => {
+    st.className = TONE[tone];
+    st.querySelector('.wy-badge__dot').classList.toggle('wy-badge__dot--pulse', tone === 'info');
+    stText.textContent = text;
+  };
+  // a message over the screen while there is nothing to show (load or connection failures)
+  const hint = (msg) => {
+    let h = document.getElementById('hint');
+    if (!h) { h = document.createElement('p'); h.id = 'hint'; h.className = 'wy-console__hint'; h.setAttribute('role', 'status'); screen.appendChild(h); }
+    h.textContent = msg;
+  };
+  const fail = (msg) => { state('danger', 'Failed'); hint(msg); };
+  // surface any load or runtime error instead of staying on "Connecting"
   window.addEventListener('error', (e) => fail('Console error: ' + (e.message || 'failed to load')));
 
   let RFB;
@@ -45,27 +59,24 @@
   const url = `${proto}://${location.host}/servers/{{ instance_id }}/console/ws?t={{ token }}`;
   const vncPassword = {{ vnc_password | tojson }};
   try {
-    const rfb = new RFB(document.getElementById('screen'), url, {
+    const rfb = new RFB(screen, url, {
       wsProtocols: ['binary'],
       credentials: { password: vncPassword },
     });
     rfb.scaleViewport = true;
-    // Proxmox asks for VNC auth — hand it the ticket if noVNC requests credentials
+    // Proxmox asks for VNC auth: hand it the ticket if noVNC requests credentials
     rfb.addEventListener('credentialsrequired', () => rfb.sendCredentials({ password: vncPassword }));
     rfb.addEventListener('connect', () => {
-      st.textContent = 'connected'; st.className = 'status on'; if (hint) hint.remove();
+      state('success', 'Connected');
+      const h = document.getElementById('hint');
+      if (h) h.remove();
       // nudge the serial console so the (already auto-logged-in) shell prompt redraws,
       // instead of the user having to press Enter to see it.
       setTimeout(() => { rfb.focus(); rfb.sendKey(0xff0d, 'Enter'); }, 350);
     });
     rfb.addEventListener('disconnect', (e) => {
-      st.textContent = e.detail.clean ? 'disconnected' : 'connection lost';
-      st.className = 'status off';
-      const screen = document.getElementById('screen');
-      if (!document.getElementById('hint')) {
-        const h = document.createElement('span'); h.className = 'hint'; h.id = 'hint';
-        h.textContent = 'Console closed. Reload to reconnect.'; screen.appendChild(h);
-      }
+      state(e.detail.clean ? 'neutral' : 'danger', e.detail.clean ? 'Disconnected' : 'Connection lost');
+      hint('Console closed. Reload the page to reconnect.');
     });
   } catch (err) {
     fail('Could not start the console: ' + err.message);

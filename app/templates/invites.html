@@ -1,78 +1,57 @@
 {% extends "base.html" %}
+{% import "components/ui.html" as ui with context %}
+{% import "_admin_ui.html" as adm %}
 {% set nav = 'invites' %}
 {% block title %}Invites — Warpyard{% endblock %}
 {% block content %}
-<div class="pagehead">
-  <div>
-    <h1>Invites</h1>
-    <div class="sub">Create an invite link and send it to whoever you want to give an account.{% if email_on %} Pin one to an email and we'll send it for you.{% endif %}</div>
-  </div>
+{#- Admin-only. "Send invite" on a request row is pinned by tests/test_invite_requests.py. -#}
+{{ ui.page_header("Invites", description="Create an invite link and send it to whoever should get an account." ~ (" Pin one to an email address and Warpyard sends it for you." if email_on else ""), count=invites|length) }}
+<div class="wy-stack">
+{% if flash == 'sent' %}{{ ui.notice("Invite emailed.", "success", extra='role="status"') }}{% endif %}
+{% if flash == 'sendfail' %}{{ ui.notice("Couldn't send the email. The invite link below still works; share it another way.", "danger", extra='role="alert"') }}{% endif %}
+{% if requests %}
+{% set request_count %}{{ ui.badge(requests|length) }}{% endset %}
+{% call ui.card("Invite requests", actions_html=request_count, flush=True) %}
+{% call ui.table([{"label": "Email", "key": "email"}, {"label": "Message", "key": "message"}, {"label": "Requested", "key": "requested"}, {"label": "Actions", "key": "actions", "actions": True}], caption="Pending invite requests") %}
+{%- for r in requests %}
+<tr>
+<td data-label="Email">{{ r.email }}</td>
+<td data-label="Message">{% if r.message %}{{ r.message }}{% else %}<span class="wy-muted">—</span>{% endif %}</td>
+<td data-label="Requested">{{ adm.reltime(r.created_at.isoformat() if r.created_at else None) }}</td>
+<td class="wy-table__actions"><div class="wy-row">
+<form method="post" action="/invites/requests/{{ r.id }}/approve"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Send invite", "primary", size="sm", type="submit", icon="mail") }}</form>
+<form method="post" action="/invites/requests/{{ r.id }}/dismiss"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Dismiss", "ghost", size="sm", type="submit") }}</form>
+</div></td>
+</tr>
+{%- endfor %}
+{% endcall %}
+{% endcall %}
+{% endif %}
+{% call ui.card("Create an invite") %}
+<form method="post" action="/invites" class="wy-stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+<div class="wy-invites-form">
+{{ ui.field("note", "Note", id="note", optional=True, help="A reminder of who it is for. Only admins see it.") }}
+{{ ui.field("email", "Email", type="email", id="email", optional=True, autocomplete="off", help="Pins the invite to one address, so only that person can accept it." ~ (" Warpyard can email it from here." if email_on else "")) }}
 </div>
-
-<div style="max-width:820px">
-  {% if flash == 'sent' %}<div class="err" style="background:var(--green-soft); border-color:rgba(63,201,138,.4); color:#bff3da">Invite emailed.</div>{% endif %}
-  {% if flash == 'sendfail' %}<div class="err">Couldn't send the email — the link below still works, share it manually.</div>{% endif %}
-  {% if requests %}
-  <div class="panel" style="max-width:none; margin-bottom:1.6rem">
-    <h2 style="margin:0 0 .6rem; font-size:1.05rem; font-weight:640">Requests
-      <span class="ct" style="font:600 .68rem/1 var(--mono); background:var(--accent-soft); color:var(--accent-2); padding:.15rem .4rem; border-radius:6px">{{ requests|length }}</span></h2>
-    <table class="keys">
-      {% for r in requests %}
-      <tr>
-        <td>{{ r.email }}</td>
-        <td style="color:var(--muted)">{{ r.message or '—' }}</td>
-        <td style="color:var(--dim); white-space:nowrap">{{ r.created_at.strftime('%b %-d') }}</td>
-        <td style="text-align:right; white-space:nowrap">
-          <form method="post" action="/invites/requests/{{ r.id }}/approve" style="display:inline">
-            <button class="btn go" type="submit" style="padding:.4rem .7rem">Send invite</button>
-          </form>
-          <form method="post" action="/invites/requests/{{ r.id }}/dismiss" style="display:inline">
-            <button class="btn" type="submit" style="padding:.4rem .7rem">Dismiss</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </table>
-  </div>
-  {% endif %}
-  <div class="panel" style="max-width:none; margin-bottom:1.6rem">
-    <form method="post" action="/invites" style="display:grid; grid-template-columns:1fr 1fr auto; gap:.8rem; align-items:end">
-      <div>
-        <label class="fld" for="note">Note</label>
-        <input id="note" name="note" placeholder="for Sam">
-      </div>
-      <div>
-        <label class="fld" for="email">Pin to email (optional)</label>
-        <input id="email" name="email" type="email" placeholder="anyone">
-      </div>
-      <button class="btn primary" type="submit">Create invite</button>
-    </form>
-  </div>
-
-  {% if invites %}
-  <table class="keys">
-    <tr><th>Note</th><th>For</th><th>Link</th><th>Status</th><th></th></tr>
-    {% for inv in invites %}
-    <tr>
-      <td>{{ inv.note }}</td>
-      <td>{{ inv.email }}</td>
-      <td class="fp"><a href="{{ inv.url }}">{{ inv.url }}</a></td>
-      <td>
-        {% if inv.redeemed %}<span class="light idle"><span class="dot idle"></span>Claimed</span>
-        {% else %}<span class="light go"><span class="dot go"></span>Open</span>{% endif %}
-      </td>
-      <td style="text-align:right; white-space:nowrap">
-        {% if inv.has_email and not inv.redeemed and email_on %}
-        <form method="post" action="/invites/{{ inv.id }}/send" style="display:inline">
-          <button class="btn" type="submit" style="padding:.4rem .7rem">Email invite</button>
-        </form>
-        {% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </table>
-  {% else %}
-  <p style="color:var(--muted)">No invites yet. Mint one above.</p>
-  {% endif %}
+<div class="wy-row">{{ ui.button("Create invite", "primary", type="submit", icon="plus") }}</div>
+</form>
+{% endcall %}
+{% call ui.card("Invites", flush=True) %}
+{%- set invite_columns = [{"label": "Note", "key": "note"}, {"label": "For", "key": "for"}, {"label": "Link", "key": "link"}, {"label": "Status", "key": "status"}] %}
+{%- if email_on %}{% set invite_columns = invite_columns + [{"label": "Actions", "key": "actions", "actions": True}] %}{% endif %}
+{% call ui.table(invite_columns, caption="Invites, newest first") %}
+{%- for inv in invites %}
+<tr>
+<td data-label="Note">{{ inv.note }}</td>
+<td data-label="For">{% if inv.has_email %}{{ inv.email }}{% else %}<span class="wy-muted">Anyone</span>{% endif %}</td>
+<td data-label="Link"><span class="wy-row"><a class="wy-mono wy-invites-link" href="{{ inv.url }}">{{ inv.url }}</a>{{ ui.icon_button("copy", "Copy invite link", size="sm", extra='data-wy-copy data-copy="' ~ inv.url ~ '"') }}</span></td>
+<td data-label="Status">{% if inv.redeemed %}{{ ui.badge("Accepted", "success") }}{% else %}{{ ui.badge("Pending", "info") }}{% endif %}</td>
+{% if email_on %}<td class="wy-table__actions">{% if inv.has_email and not inv.redeemed %}<form method="post" action="/invites/{{ inv.id }}/send"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">{{ ui.button("Email invite", size="sm", type="submit", icon="mail") }}</form>{% endif %}</td>{% endif %}
+</tr>
+{%- else %}
+{{ ui.table_empty(invite_columns|length, "No invites yet. Create one above.", icon="mail") }}
+{%- endfor %}
+{% endcall %}
+{% endcall %}
 </div>
 {% endblock %}

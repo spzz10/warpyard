@@ -1,0 +1,33 @@
+[Unit]
+Description=Warpyard SSH gateway (jump host + tunnels)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# same file the edge agent reads: WARPYARD_EDGE_TOKEN (+ WARPYARD_BASE_DOMAIN)
+EnvironmentFile=/etc/warpyard-edge.env
+Environment=WARPYARD_CP_URL=http://192.0.2.55:8000
+Environment=WARPYARD_GW_PORT=2222
+Environment=WARPYARD_GW_HOSTKEY=/var/lib/warpyard-gateway/host_key
+Environment=PYTHONWARNINGS=ignore
+# asyncssh looks up a home directory at start; a dynamic user has none
+Environment=HOME=/var/lib/warpyard-gateway
+ExecStart=/usr/bin/python3 /usr/local/bin/warpyard-gateway
+Restart=always
+RestartSec=2
+# unprivileged: it only needs :2222, loopback ports and the control plane
+DynamicUser=yes
+StateDirectory=warpyard-gateway
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+LimitNOFILE=65536
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target
